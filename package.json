@@ -114,6 +114,7 @@
     "@capacitor/assets": "^4.0.0",
     "@capacitor/cli": "^8.6.3",
     "@capacitor/core": "^8.6.3",
+    "@playwright/test": "^1.65.2",
     "@types/leaflet": "^1.9.23",
     "angular-eslint": "^22.8.0",
     "autocompleter": "^10.1.0",

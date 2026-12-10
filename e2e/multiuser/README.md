@@ -1,0 +1,69 @@
+# Multi-user sync tests
+
+These tests play races between several real GHS clients and a real ghs-server, and check that every player's change survives and that every client ends up showing the same game. `conflicts.spec.ts` covers changes that cross on the way to the server, `undo.spec.ts` covers how table-wide undo should behave. Today 7 tests fail and 5 pass, the same way on every run. The passing ones guard behavior that a fix must keep.
+
+Each client runs in its own browser context. The harness routes each client's websocket through a gate it can hold and release, so a race that needs two players tapping within a few hundred milliseconds of each other happens in the same order every time. Actions go through `commandManager.execute()`, the same path a tap in the UI takes (`before()`, the change, `after()`, send).
+
+## Running them
+
+You need a ghs-server jar (Java 17+, `mvn -DskipTests package` in [ghs-server](https://github.com/Lurkars/ghs-server)):
+
+```bash
+GHS_SERVER_JAR=/path/to/ghs-server/target/ghs-server-v1.3.0.jar npx playwright test -c e2e/multiuser
+```
+
+The config starts the server on port 8099, with a throwaway home folder so it never touches `~/.ghs`, and `ng serve` on port 4299. `GHS_JAVA` picks the java binary, `GHS_SERVER_PORT` and `GHS_CLIENT_PORT` move the ports, and `GHS_BROWSER_CHANNEL=chrome` uses an installed Chrome instead of Playwright's Chromium.
+
+## How sync works today
+
+Every change sends the whole game to the server with `revision + 1` (`StateManager.after()`). The server compares that revision with the stored game's (`MessageHandler`, around line 208):
+
+- Higher: the update replaces the stored game wholesale and goes out to the other clients.
+- Equal: the update is dropped. The server keeps its game (it only takes `playSeconds`), sends it to everyone except the sender, and sends the sender nothing.
+- Lower: the sender gets `invalid revision`, and the client undoes its last step (`ServerSyncManager.onErrorMessage`).
+
+A client applies every `game` message it receives, even one older than its own state (`ServerSyncManager.onGameMessage`, it makes a backup first).
+
+So two changes made from the same revision can't both survive. The maintainer described this design in [ghs-server#43](https://github.com/Lurkars/ghs-server/issues/43) ("first-come-first serve"), and the failures below are what it does at the table.
+
+## The tests
+
+**control: edits made one after another reach every client.** Passes. It shows the harness itself works.
+
+**simultaneous edits to different characters both survive** ([ghs-server#43](https://github.com/Lurkars/ghs-server/issues/43)). A damages the Brute and B damages the Spellweaver, neither having seen the other's change. Both updates carry the same revision, so the server drops B's without telling B. B then applies A's game and its own change is gone on every client (Spellweaver stays at 6 instead of 3).
+
+**every client shows the server state after crossing edits** ([ghs-server#10](https://github.com/Lurkars/ghs-server/issues/10), "constant rollbacks"). A makes one change while B makes two. The server takes A's, drops B's first, then takes B's second (higher revision) wholesale. Meanwhile B receives A's game, which is older than B's own, and applies it. A and a third client C end up showing the server's game. B shows A's game, which the server no longer has, and B's next change at that revision is dropped again (or wipes out the others' when its revision is higher).
+
+**a quick double edit does not erase another player's edit it never saw.** Same race, checked on the server: B's second update is built without A's change, but its revision is higher, so it replaces the game and A's damage to the Brute is gone (10 instead of 8). An update carries no base revision, so the server can't tell "B has seen A's change" from "B hasn't".
+
+**a client whose edit was rejected as stale ends up showing the server state.** B makes two changes, and A edits before hearing about either. The server answers A with `invalid revision`, but by the time A handles that error it has applied both of B's games. `onErrorMessage` undoes A's last undo step, which is the snapshot taken before B's second game, not A's own edit. A ends up showing B's first change only (Spellweaver at 5, server at 4) and diverges from the server.
+
+**an edit made while another player undoes survives the undo.** A's undo button offers A's own Brute change (the test checks that), and B makes a change at the same moment. The undo is a whole older game with a new revision, so it goes through the same equal-revision path and B's change is dropped.
+
+## Undo
+
+Undo is table-wide: it reverts the latest change at the table, whoever made it. So that a tap on undo always undoes what the button showed when the player decided to tap it, undo is disabled for a short window (about half a second, to be tuned) after an update from another client arrives. The tests use a 1 s window for wide timing margins and set it through `UNDO_LOCKOUT_SETTING` in `harness.ts`. That option doesn't exist yet, so when it lands, put its real name there.
+
+Undo today restores the snapshot on top of the client's own undo stack. A client pushes a snapshot when it applies another client's change, which is what makes undo table-wide already.
+
+**a tap on undo right after another player's change does nothing.** Fails today. A has the menu open on "undo Brute", B's Spellweaver change lands, and A taps within the window. The tap goes through and undoes B's change. The test also checks (softly) that the button shows as disabled.
+
+**Ctrl+Z right after another player's change does nothing, and works once the window has passed.** Fails today, same as above through the keyboard shortcut.
+
+**once the window has passed, undo reverts the latest change at the table, whoever made it.** Passes today.
+
+**your own change does not lock undo.** Passes today. Only updates from other clients start the window.
+
+**a play-time sync from another client does not lock undo.** Passes today. When a client joins, the first client sends its play time to everyone (`game-update`). That isn't a change to undo, so it shouldn't start the window.
+
+**two players tapping undo at the same moment undo one change.** Passes today, by accident: the second undo has the same revision and gets dropped. A fix that stops dropping same-revision updates must not turn this into two undos. An undo that names the change it reverts ("undo #42") would make this naturally idempotent.
+
+The undo dialog's undo button and its multi-step undo (clicking an older entry) should follow the same window. They aren't tested yet.
+
+## Server-side tests
+
+The server repository has the main root cause as a fast JUnit test, `MultiUserConflictTests.concurrentUpdateOnSameRevisionIsNotDroppedSilently`: the second of two updates on the same revision must be stored or answered with an error. Today it gets neither. Note that the existing `ServerTests.sameRevisionUpdateOnlyRefreshesPlaySeconds` asserts today's behavior (an equal revision `game` message only updates `playSeconds`), so a fix will have to change that test too. The client sends play time as `game-update`, which has its own path.
+
+## Not covered yet
+
+Two players changing the same thing at the same moment (both damaging the Brute) is a real conflict, and what should happen there is a design choice. These tests only use changes to different things, which a merge (or an operation-based protocol) could keep both of.
