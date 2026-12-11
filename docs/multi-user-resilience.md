@@ -50,7 +50,11 @@ B's edit lands first, as revision 7. A's second update is built on its first, so
 
 A reconnect keeps the client id and the numbering. The client resends every update the server hasn't acknowledged, and the server ignores a `seq` it has already handled. Every reply acknowledges, including errors and the reply to `request-game`, so a client never waits for an `ack` that won't come.
 
+![a reconnect resends what wasn't acknowledged](multi-user-resilience-reconnect.png)
+
 To look bases up, the server keeps a short history in memory: each game's recent game states by revision, and each client's recent updates. Nothing new is written to disk, so the database and its schema don't change. The history prunes itself by depth and by age, whether or not clients are still connected: at most 64 revisions per game, and nothing older than 5 minutes, both server settings. That covers updates in flight, and an idle game's history empties on its own. A game state measured 9 to 16 KB early in a campaign and about 52 KB late in one, so 64 revisions hold about 0.6 to 3.3 MB per game in play. Resends after a reconnect carry their base with them: the last server game state the client applied, which it holds as a snapshot. So a client that was offline for an hour still merges. The server also keeps the last seq it handled for each client, a few bytes each, for 24 hours, so a resend is never applied twice. If it has lost that record, after a restart or a longer absence, it can't tell whether a resend already landed, so it rejects it rather than guess. The client words this rejection as uncertain on purpose (see Collisions in the UI). The game state it's sent shows the truth either way.
+
+![a resend after a server restart](multi-user-resilience-server-restart.png)
 
 ## Server merge
 
@@ -65,6 +69,8 @@ For each update the server:
 5. Otherwise applies the change to its current game state, stores it as the next revision, and sends it to every client, the sender included. Each copy carries that client's own `ack`, plus the change's `undoinfo`.
 
 A rejection carries forward: every later update built on a rejected one is rejected too. The server can't tell whether a later change depended on the rejected one.
+
+![a rejection carries forward](multi-user-resilience-rejection-carries-forward.png)
 
 ### Matching list entries
 
@@ -151,6 +157,8 @@ Two edits to the same value are a collision, including two players editing one m
    2. **The window closes first and the two updates cross on the network.** The server rejects the later one, and its player gets the rejection notice: "Your change to Black Imp 2's health was rejected: another player changed it at the same time."
    3. **The other change lands before this player touches the field.** The window shows the new value and locks the field for one lockout period, with no warning.
 
+![an edit lands under an open window](multi-user-resilience-open-window.png)
+
 ## Log view and undo
 
 The log and undo need the most work: they key on server revisions, log rejected changes, and undo by naming a revision.
@@ -176,6 +184,8 @@ After skipped game states, one applied game state can cover several changes, so 
 - **Depth.** Undo reaches as far back as it does today, because depth comes from the client's own maxUndo snapshots (100 by default, 50 without IndexedDB, a user setting). The server's short history only saves the client from sending them, and a server restart doesn't shorten undo. Offline, undo still restores a snapshot, but as a new change with its own seq, logged as "undo #N" and sent on reconnect like any other, so the log never moves backward.
 - **Non-MUR clients** get the result as a plain `game` message. Their `game-undo` handling moves snapshots by their own revisions and would scramble their stacks.
 
+![two players undo the same revision](multi-user-resilience-undo-same-revision.png)
+
 The undo lockout is specified in the test suite but not built yet, and it still matters: the button's label can change between reading it and tapping it. Undo and redo stay disabled for one input lockout period after another player's change is applied, and the button names the change.
 
 ## Compatibility and rollout
@@ -194,6 +204,8 @@ Rough edges at a table with non-MUR clients:
 - **Rejection.** A non-MUR client answers `invalid revision` by undoing its last step. That logs a phantom undo row and leaves its rejected change on its redo stack, so a later redo re-sends it.
 - **Non-MUR clients can see their own actions briefly missing from the board.** When a non-MUR client's update crosses another player's, the other player's game state reaches it first. A non-MUR client applies every game state, so its own change disappears from its screen for a moment; that state has the revision the client is already on, so it logs no row for it. The server then sends the sender the merged game state. A `game` message carries the label (`undoinfo`) of the update it came from, and each client logs it as a remote row under that label, so reusing today's message would label it with the sender's own change and log that a second time. Instead the server labels it with the other players' changes it merged in, which the sender hadn't logged. The sender's log then matches the table: its own change once, and the other player's change once.
 - **Numbers.** Non-MUR clients keep numbering rows locally, so "#42" matches only between MUR clients.
+
+![a non-MUR client's update crosses another player's](multi-user-resilience-non-mur-crossing.png)
 
 Play-time sync (`game-update`) keeps its own path, since it changes only `playSeconds` and isn't an edit.
 
