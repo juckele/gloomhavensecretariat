@@ -211,6 +211,22 @@ Play-time sync (`game-update`) keeps its own path, since it changes only `playSe
 
 The public server and self-hosted servers upgrade at their own pace, so MUR clients must keep today's behaviour against non-MUR servers for a long time.
 
+## Implementation order
+
+Each pull request either changes nothing visible or turns specific tests green, so it can be reviewed and checked on its own.
+
+1. **Tests.** Land the multi-user suite with today's failing tests marked as expected failures. Each later pull request is reviewed partly by which of them it turns green, and confirming that none turn back to red.
+2. **Input lockouts.** They need nothing from the server and help tables today, so they can ship first or alongside the rest. The undo lockout tests cover them.
+3. **Server: message fields and history, with no change in behaviour.** Accept `client`, `seq` and `builtOn`, put an `ack` on every reply, and keep the history. The revision rule stays as it is today. Check: the existing tests pass unchanged, and unit tests cover history pruning and its limits.
+4. **Server: the merge as a pure function, not yet connected.** It takes the base, the update and the current game state as JSON trees and returns the merged state or a rejection that names the collision groups. Keep the collision groups in one table in the code, so a reviewer can check it row by row against the table above, with at least one unit test per row. If the pull request is too big, land the JSON diff and list-entry matching first, then the groups.
+5. **Server: connect the merge, behind a switch.** Guess the base for non-MUR clients, carry rejections forward, return 409 from `POST /game`, label the merged state with the merged-in changes, and run the permission checks on the client's change. Check: the mixed-table tests with non-MUR clients, and the `ServerTests` assertion that is meant to change. A self-hosted server can run it from here.
+6. **Client: the new fields.** Send `builtOn` and `seq`, skip game states that are behind, and resend on reconnect, with no UI change. Check: the crossing-edit, double-edit and reconnect tests turn green.
+7. **Client: rejections.** Notices on the player's own changes, rejected rows in the log, and "Not confirmed" after a server restart.
+8. **Client: the log and undo.** Rows numbered by server revision, and undo and redo by revision.
+9. **Client: windows with unsaved changes.** It needs step 6 to know that a remote edit touched a field the window holds, and is otherwise independent of steps 7 and 8.
+
+The mixed-table tests run on every pull request from step 3 on, to show nothing gets worse for tables that still have non-MUR clients.
+
 ## Tests
 
 The multi-user suite (`e2e/multiuser` in the client, branch `multiuser-sync-tests`) runs real clients against a real server, with each link's messages held, released or delayed. Today 9 of its 14 tests fail on every run. With this design:
