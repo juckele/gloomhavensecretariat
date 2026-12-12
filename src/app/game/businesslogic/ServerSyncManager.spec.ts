@@ -1,4 +1,5 @@
 import { gameManager, settingsManager, storageManager } from 'src/app/game/businesslogic/Managers';
+import { SyncState } from 'src/app/game/businesslogic/SyncState';
 import { DATA_VERSION } from 'src/app/game/model/DataVersion';
 import { Game, GameModel } from 'src/app/game/model/Game';
 import { Permissions } from 'src/app/game/model/Permissions';
@@ -129,7 +130,7 @@ describe('ServerSyncManager', () => {
 
       settingsManager.settings.serverCode = 'code';
       expect(serverSyncManager.send('ping', { payload: 1 })).toBe(true);
-      expect(JSON.parse(send.mock.calls[0][0])).toEqual({ code: 'code', type: 'ping', payload: 1 });
+      expect(JSON.parse(send.mock.calls[0][0])).toEqual({ code: 'code', type: 'ping', client: serverSyncManager.sync.client, payload: 1 });
     });
 
     it('sends settings of restricted codes only with the settings permission', () => {
@@ -152,6 +153,185 @@ describe('ServerSyncManager', () => {
       } finally {
         settingsManager.settings.serverSettings = serverSettings;
       }
+    });
+  });
+
+  describe('multi-user sync fields', () => {
+    let sync: SyncState;
+    let ws: { readyState: number; send: ReturnType<typeof vi.fn> };
+    let lockChanges: any;
+
+    function game(revision: number): GameModel {
+      const model = JSON.parse(JSON.stringify(new Game().toModel()));
+      model.revision = revision;
+      return model;
+    }
+
+    function receive(message: any) {
+      serverSyncManager.onMessage(messageEvent(message));
+    }
+
+    // a new connection, as a reconnect opens it
+    function open() {
+      ws = { readyState: WebSocket.OPEN, send: vi.fn() };
+      serverSyncManager.ws = ws as unknown as WebSocket;
+      serverSyncManager.onOpen({ target: ws } as unknown as Event);
+    }
+
+    function sent(): any[] {
+      return ws.send.mock.calls.map((call: any[]) => JSON.parse(call[0]));
+    }
+
+    function update(location: string): any {
+      serverSyncManager.sendUpdate('game', { payload: { location: location }, undoinfo: [location] });
+      return sent()[sent().length - 1];
+    }
+
+    beforeEach(() => {
+      sync = serverSyncManager.sync;
+      serverSyncManager.sync = new SyncState(null, null);
+      settingsManager.settings.serverUrl = 'localhost';
+      settingsManager.settings.serverPort = 8080;
+      settingsManager.settings.serverCode = 'code';
+      vi.spyOn(gameManager.historyManager, 'addLog').mockImplementation(() => undefined);
+      vi.spyOn(gameManager.historyManager, 'addServerLog').mockImplementation(() => undefined);
+      vi.spyOn(gameManager.stateManager, 'saveStorage').mockResolvedValue(undefined);
+      lockChanges = vi.spyOn(gameManager.lockoutManager, 'lockChanges').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      serverSyncManager.sync = sync;
+      serverSyncManager.ws = undefined;
+      settingsManager.settings.serverUrl = undefined as any;
+      settingsManager.settings.serverPort = undefined as any;
+      settingsManager.settings.serverCode = undefined;
+    });
+
+    it('names the client on every message and numbers game updates only', () => {
+      open();
+      const request = sent()[0];
+      expect(request.type).toBe('request-game');
+      expect(request.client).toBe(serverSyncManager.sync.client);
+      expect(request.seq).toBeUndefined();
+
+      serverSyncManager.sendUpdate('game-update', { payload: {} });
+      serverSyncManager.sendUpdate('game-undo', { payload: {}, revision: 3, undolength: 1 });
+      const [, gameUpdate, undo] = sent();
+      expect(gameUpdate.seq).toBeUndefined();
+      expect(gameUpdate.client).toBe(serverSyncManager.sync.client);
+      expect(undo).toMatchObject({ type: 'game-undo', client: serverSyncManager.sync.client, seq: 1, revision: 3 });
+    });
+
+    it('builds each update on the last server game state applied, or on its own previous update', () => {
+      open();
+      receive({ type: 'game', payload: game(5), ack: 0 });
+      expect(update('a')).toMatchObject({ seq: 1, builtOn: 'rev 5' });
+      expect(update('b')).toMatchObject({ seq: 2, builtOn: 'seq 1' });
+      receive({ type: 'game', payload: game(8), ack: 2 });
+      expect(update('c')).toMatchObject({ seq: 3, builtOn: 'rev 8' });
+    });
+
+    it('sends the fields to a server without the capability flag', () => {
+      open();
+      receive({ type: 'game', payload: game(5) });
+      expect(update('a')).toMatchObject({ code: 'code', type: 'game', seq: 1, builtOn: 'rev 5', undoinfo: ['a'] });
+      expect(serverSyncManager.sync.mur).toBe(false);
+    });
+
+    describe('without the capability flag', () => {
+      it('applies every game state, also one behind its own updates', () => {
+        open();
+        receive({ type: 'game', payload: game(5), ack: 0 });
+        update('a');
+        fromModel.mockClear();
+        receive({ type: 'game', payload: game(6), ack: 0, undoinfo: ['other'] });
+        expect(fromModel).toHaveBeenCalledTimes(1);
+        expect(lockChanges).toHaveBeenCalled();
+        // and builds on it, as it applied it
+        expect(update('b').builtOn).toBe('rev 6');
+      });
+
+      it('resends nothing after a reconnect', () => {
+        open();
+        receive({ type: 'game', payload: game(5), ack: 0 });
+        update('a');
+        open();
+        receive({ type: 'game', payload: game(5), ack: 0 });
+        expect(sent().map((message) => message.type)).toEqual(['request-game']);
+      });
+    });
+
+    describe('with the capability flag', () => {
+      it('skips a game state behind its own updates, only logging it, and applies a later one', () => {
+        open();
+        receive({ type: 'game', payload: game(5), ack: 0, mur: 1 });
+        update('a');
+        fromModel.mockClear();
+        lockChanges.mockClear();
+        const undos = gameManager.stateManager.undos.length;
+        receive({ type: 'game', payload: game(6), ack: 0, undoinfo: ['other', 'x'] });
+        expect(fromModel).not.toHaveBeenCalled();
+        expect(lockChanges).not.toHaveBeenCalled();
+        expect(gameManager.stateManager.undos.length).toBe(undos);
+        const entry = (gameManager.historyManager.addLog as any).mock.calls[0][0];
+        expect(entry).toMatchObject({ type: 'update', info: ['serverSync', 'other', 'x'], server: true });
+        // a skipped game state is no base
+        expect(update('b').builtOn).toBe('seq 1');
+
+        receive({ type: 'game', payload: game(8), ack: 2, undoinfo: ['other'] });
+        expect(fromModel).toHaveBeenCalledTimes(1);
+        expect(lockChanges).toHaveBeenCalled();
+        expect(update('c').builtOn).toBe('rev 8');
+      });
+
+      it("skips another client's undo behind its own updates, only logging it", () => {
+        open();
+        receive({ type: 'game', payload: game(5), ack: 0, mur: 1 });
+        update('a');
+        fromModel.mockClear();
+        gameManager.stateManager.undos = [game(3), game(4)];
+        receive({ type: 'game-undo', payload: game(4), ack: 0, revision: 4, undoinfo: ['other'] });
+        expect(fromModel).not.toHaveBeenCalled();
+        expect(gameManager.historyManager.addServerLog).toHaveBeenCalledWith('undo', expect.anything(), expect.anything());
+        expect(gameManager.stateManager.undos.map((model) => model.revision)).toEqual([3, 4]);
+        expect(gameManager.stateManager.redos).toEqual([]);
+      });
+
+      it('resends the unacknowledged updates after a reconnect, in order and exactly as sent', () => {
+        open();
+        receive({ type: 'game', payload: game(5), ack: 0, mur: 1 });
+        const raw = () => ws.send.mock.calls.map((call: any[]) => call[0]);
+        update('a');
+        update('b');
+        update('c');
+        const unacknowledged = raw().slice(2);
+        // the connection drops before seq 2 and 3 are acknowledged
+        open();
+        fromModel.mockClear();
+        receive({ type: 'game', payload: game(6), ack: 1, mur: 1 });
+        // the reply doesn't account for seq 2 and 3 yet
+        expect(fromModel).not.toHaveBeenCalled();
+        expect(raw().slice(1)).toEqual(unacknowledged);
+
+        // later messages resend nothing
+        receive({ type: 'game', payload: game(7), ack: 1 });
+        receive({ type: 'game', payload: game(8), ack: 3 });
+        expect(raw().length).toBe(3);
+        expect(fromModel).toHaveBeenCalledTimes(1);
+      });
+
+      it('keeps the capability for the current connection only', () => {
+        open();
+        receive({ type: 'game', payload: game(5), ack: 0, mur: 1 });
+        update('a');
+        open();
+        receive({ type: 'game', payload: game(5), ack: 0 });
+        expect(sent().map((message) => message.type)).toEqual(['request-game']);
+        update('b');
+        fromModel.mockClear();
+        receive({ type: 'game', payload: game(6), ack: 0 });
+        expect(fromModel).toHaveBeenCalledTimes(1);
+      });
     });
   });
 

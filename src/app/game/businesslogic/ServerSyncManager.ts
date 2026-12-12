@@ -1,4 +1,5 @@
 import { commandManager, gameManager, settingsManager, storageManager } from 'src/app/game/businesslogic/Managers';
+import { SEQ_TYPES, SyncState } from 'src/app/game/businesslogic/SyncState';
 import { isCurrentData } from 'src/app/game/model/DataVersion';
 import { Game, GameModel } from 'src/app/game/model/Game';
 import { effectiveRevision } from 'src/app/game/model/LogEntry';
@@ -13,6 +14,7 @@ export class ServerSyncManager {
   connectionTries: number = 0;
   serverVersion: string = '';
   automaticTheme: boolean = true;
+  sync: SyncState = new SyncState();
   private pendingMigration: Promise<void> | undefined;
 
   constructor(game: Game) {
@@ -20,7 +22,7 @@ export class ServerSyncManager {
   }
 
   initServer() {
-    if (settingsManager.settings.serverUrl && settingsManager.settings.serverPort && settingsManager.settings.serverCode) {
+    if (this.configured()) {
       if (settingsManager.settings.serverAutoconnect) {
         this.connect();
       } else {
@@ -42,6 +44,16 @@ export class ServerSyncManager {
     return path;
   }
 
+  configured(): boolean {
+    return !!(settingsManager.settings.serverUrl && settingsManager.settings.serverPort && settingsManager.settings.serverCode);
+  }
+
+  // the sync id and numbering belong to one server and game code
+  private syncTarget(): string {
+    const settings = settingsManager.settings;
+    return (settings.serverWss ? 'wss://' : 'ws://') + settings.serverUrl + ':' + settings.serverPort + ' ' + settings.serverCode;
+  }
+
   connect() {
     if (
       !gameManager.stateManager.missingEditions.length &&
@@ -52,6 +64,7 @@ export class ServerSyncManager {
       this.disconnect();
       this.connectionTries++;
       this.automaticTheme = true;
+      this.sync.use(this.syncTarget());
       const protocol = settingsManager.settings.serverWss ? 'wss://' : 'ws://';
       const url = this.buildWsUrl(protocol, settingsManager.settings.serverUrl, settingsManager.settings.serverPort);
       if (settingsManager.settings.logServerMessages) console.debug('WS preparing ' + url);
@@ -127,9 +140,18 @@ export class ServerSyncManager {
       }
 
       if (settingsManager.settings.logServerMessages) console.debug('WS received ' + message.type, ev);
+      this.sync.acknowledge(message.ack);
       switch (message.type) {
         case 'game':
+          // the first game of a connection answers its request-game
+          const reply = this.sync.awaitingGame;
+          if (reply) {
+            this.sync.answered(message);
+          }
           this.onGameMessage(message);
+          if (reply) {
+            this.resend();
+          }
           break;
         case 'game-undo':
           this.onGameHistoryMessage(message, true);
@@ -201,7 +223,27 @@ export class ServerSyncManager {
     }, 1);
   }
 
+  // with a merging server, a game state that doesn't account for all own updates is only logged, a later one covers them
+  private skipBehind(message: any, type: 'update' | 'undo' | 'redo'): boolean {
+    if (!this.sync.behind(message.ack)) {
+      return false;
+    }
+    if (type !== 'update') {
+      gameManager.historyManager.addServerLog(type, message.payload as GameModel, message);
+    } else if (Array.isArray(message.undoinfo) && message.undoinfo.length) {
+      const undoinfo: string[] = message.undoinfo.map((value: any) => '' + value);
+      const info = undoinfo[0] === 'serverSync' ? undoinfo : ['serverSync', ...undoinfo];
+      gameManager.historyManager.addLog(gameManager.historyManager.createLog('update', info, true));
+    }
+    if (settingsManager.settings.logServerMessages) console.debug('WS skipped ' + message.type + ' behind own updates, ack ' + message.ack);
+    this.serverError = '';
+    return true;
+  }
+
   onGameMessage(message: any) {
+    if (this.skipBehind(message, 'update')) {
+      return;
+    }
     this.syncStart();
     const gameModel: GameModel = message.payload as GameModel;
     const previous = this.game.toModel();
@@ -228,6 +270,7 @@ export class ServerSyncManager {
     }
 
     this.game.fromModel(gameModel, true);
+    this.sync.applied(gameModel.revision);
     gameManager.lockoutManager.lockChanges(previous, this.game.toModel());
     gameManager.stateManager.saveLocal();
     gameManager.triggerUiChange(true);
@@ -237,6 +280,9 @@ export class ServerSyncManager {
 
   // undo (or redo) of another client, the own undo and redo stacks follow it
   onGameHistoryMessage(message: any, undo: boolean) {
+    if (this.skipBehind(message, undo ? 'undo' : 'redo')) {
+      return;
+    }
     this.syncStart();
     const gameModel: GameModel = message.payload as GameModel;
     const previous = this.game.toModel();
@@ -272,6 +318,7 @@ export class ServerSyncManager {
     }
 
     this.game.fromModel(gameModel, true);
+    this.sync.applied(gameModel.revision);
     gameManager.lockoutManager.lockChanges(previous, this.game.toModel());
     stateManager.saveLocal();
     stateManager.saveStorage();
@@ -328,6 +375,7 @@ export class ServerSyncManager {
       this.connectionTries = 0;
       gameManager.stateManager.updateBlocked = false;
       gameManager.stateManager.permissions = this.permissionBackup;
+      this.sync.connected();
       this.send('request-game', { payload: this.game.toModel() }, ws);
       if (settingsManager.settings.serverSettings) {
         this.send('request-settings', {}, ws);
@@ -360,14 +408,64 @@ export class ServerSyncManager {
     return !!ws && ws.readyState === WebSocket.OPEN && !!settingsManager.settings.serverCode;
   }
 
+  // every message names the client, so every answer carries its ack
+  private message(type: string, data: Record<string, unknown>): string {
+    return JSON.stringify({ code: settingsManager.settings.serverCode, type: type, client: this.sync.client, ...data });
+  }
+
   // sends a message for the own game code, false if not connected
   send(type: string, data: Record<string, unknown> = {}, ws: WebSocket | undefined = this.ws): boolean {
     if (!this.connected(ws)) {
       return false;
     }
+    this.sync.use(this.syncTarget());
     if (settingsManager.settings.logServerMessages) console.debug('WS sending ' + type);
-    ws.send(JSON.stringify({ code: settingsManager.settings.serverCode, type: type, ...data }));
+    ws.send(this.message(type, data));
     return true;
+  }
+
+  // whether an update of this type gets sent now, or kept to be sent after a reconnect
+  takesUpdate(type: string): boolean {
+    if (this.connected()) {
+      return true;
+    }
+    if (!SEQ_TYPES.includes(type) || !this.configured()) {
+      return false;
+    }
+    this.sync.use(this.syncTarget());
+    return this.sync.queueing(false);
+  }
+
+  /**
+   * Sends a game update numbered with its seq and what it was built on, false if not connected.
+   * Offline it is kept for a resend if the last connection was to a merging server.
+   */
+  sendUpdate(type: string, data: Record<string, unknown>): boolean {
+    if (!SEQ_TYPES.includes(type)) {
+      return this.send(type, data);
+    }
+    const open = this.connected();
+    if (!open && !this.configured()) {
+      return false;
+    }
+    this.sync.use(this.syncTarget());
+    const message = this.sync.numberUpdate(open, (fields) => this.message(type, { ...data, ...fields }));
+    if (!open || !message) {
+      return false;
+    }
+    if (settingsManager.settings.logServerMessages) console.debug('WS sending ' + type);
+    this.ws!.send(message);
+    return true;
+  }
+
+  // the updates the server hasn't acknowledged, after the reply to request-game of a merging server
+  private resend() {
+    const messages = this.sync.resend();
+    if (!messages.length || !this.connected()) {
+      return;
+    }
+    if (settingsManager.settings.logServerMessages) console.debug('WS resending ' + messages.length + ' updates');
+    messages.forEach((message) => this.ws!.send(message));
   }
 
   requestSettings() {
@@ -393,7 +491,7 @@ export class ServerSyncManager {
   }
 
   sendPing() {
-    if (settingsManager.settings.serverUrl && settingsManager.settings.serverPort && settingsManager.settings.serverCode) {
+    if (this.configured()) {
       if (!this.send('ping')) {
         this.connect();
       }
@@ -401,7 +499,7 @@ export class ServerSyncManager {
   }
 
   wsState(): number {
-    if (settingsManager.settings.serverUrl && settingsManager.settings.serverPort && settingsManager.settings.serverCode) {
+    if (this.configured()) {
       return (this.ws && this.ws.readyState) || -1;
     } else {
       return -99;

@@ -267,8 +267,8 @@ export class StateManager {
     this.lastAction = type === 'game-undo' ? 'undo' : type === 'game-redo' ? 'redo' : 'update';
     this.game.revision += revisionChange;
     this.saveLocal();
-    if (gameManager.serverSyncManager.connected()) {
-      window.document.body.classList.add('server-sync');
+    // offline, an update may still be kept to be sent after a reconnect
+    if (gameManager.serverSyncManager.takesUpdate(type)) {
       const lastEntry: LogEntry | undefined = gameManager.historyManager.log[gameManager.historyManager.log.length - 1];
       let undoInfo: string[] | undefined;
       if (
@@ -280,12 +280,16 @@ export class StateManager {
         undoInfo = lastEntry.info;
       }
 
-      gameManager.serverSyncManager.send(type, {
-        payload: this.game.toModel(),
-        undoinfo: undoInfo,
-        revision: revision,
-        undolength: undolength
-      });
+      if (
+        gameManager.serverSyncManager.sendUpdate(type, {
+          payload: this.game.toModel(),
+          undoinfo: undoInfo,
+          revision: revision,
+          undolength: undolength
+        })
+      ) {
+        window.document.body.classList.add('server-sync');
+      }
     }
 
     if (

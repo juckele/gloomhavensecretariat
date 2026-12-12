@@ -35,7 +35,7 @@ Each update names the state it was built on, and each game state the server send
 
 | Field | Sent by | Meaning |
 |---|---|---|
-| `client` | Client | An id for this device, kept across reconnects |
+| `client` | Client | An id for this tab of the app, kept across reconnects and reloads |
 | `seq` | Client | This update's number from this client: 1, 2, 3 and so on |
 | `builtOn` | Client | `rev 9`: built on server revision 9, a game state the client applied. `seq 2`: built on the client's own update 2 |
 | `ack` | Server | The highest `seq` from this client that the server has handled, merged or rejected |
@@ -137,12 +137,12 @@ The sender gets a `rejected` message naming its `seq` and the reason: the collis
 
 Sync itself needs little on the client: the new fields, one rule for incoming game states, and resending after a reconnect. No command replay is needed. The log and undo are most of the work (next section).
 
-- **Fields.** A client id is made once per device and stored. `seq` counts up across reconnects. `builtOn` follows the rule above.
+- **Fields.** A client id is made once per tab and kept in its session storage, so a reload keeps it. It is per tab, not per device, because each tab has its own connection, game, undo stack and unacknowledged updates, and the server counts seqs per id: two tabs sharing one would see each other's updates as already handled. A duplicated tab, which copies the session storage, finds the id held by the other tab (a web lock) and makes a new one. Another server or game code starts a new id. `seq` counts up across reconnects. `builtOn` follows the rule above. Every message carries `client`, so every reply carries the `ack`; only `game`, `game-undo` and `game-redo` carry `seq` and `builtOn`.
 - **Skip game states that are behind.** A game state whose `ack` is below the client's last `seq` doesn't account for all its updates. The client doesn't apply it, take an undo snapshot or start an input lockout. It does log the change the game state carries. A later game state will cover everything, so the screen never jumps back.
 - **A steady burst.** While a player taps faster than the round trip, `ack` trails behind, and that player sees others' changes only when it catches up: within about one round trip of their last tap.
 - **Reconnects.** On reconnect the client resends every update the server hasn't acknowledged, in order.
 - **Rejections.** On `rejected`, the client applies the current game state that follows, which drops its change and those built on it. It shows a short notice and logs the rejected change.
-- **Non-MUR servers.** The reply to `request-game` from a MUR server says it can merge. Without that, the client keeps today's behaviour and applies every game state.
+- **Non-MUR servers.** The reply to `request-game` from a MUR server says it can merge: `"mur": 1` beside `type`, with its `ack`. Until a connection's reply says so, the client keeps today's behaviour: it applies every game state, keeps nothing to resend, and resends nothing.
 - **Figure sort.** `sortFiguresByTypeAndName` breaks ties by figure id instead of the translated name, so two devices sorting the same figures agree on the order, and a different order is always a real turn change.
 
 ### Collisions in the UI
