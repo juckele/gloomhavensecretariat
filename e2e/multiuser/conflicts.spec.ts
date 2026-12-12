@@ -98,27 +98,42 @@ test("a quick double edit does not erase another player's edit it never saw", as
   expect(health(server, 'spellweaver'), "B's damage to the Spellweaver").toBe(health(start, 'spellweaver')! - 2);
 });
 
-// The server answers a stale edit with "invalid revision"; the client then undoes its last step,
-// which by then is someone else's change it has applied, not its own rejected edit.
+// Two players change the same value at once: a merging server keeps the first change and rejects the later one, which
+// is built on a game state without the first (docs/multi-user-resilience.md, "Collisions in the UI"). The rejected
+// player is told, and shows the server's game, with the other player's changes and without its own.
 test('a client whose edit was rejected as stale ends up showing the server state', async ({ browser }) => {
   const { code, clients } = await party(browser, 'stale');
   const [a, b] = clients;
+  const start = await serverSnapshot(code);
 
-  // B makes two changes, A edits before hearing about either
+  // B makes two changes to the Spellweaver's health, A changes it too before hearing about either
   a.holdIncoming();
   await b.act('character.hp', SPELLWEAVER, -1);
   await b.act('character.hp', SPELLWEAVER, -1);
   await b.flush();
-  await a.act('character.hp', BRUTE, -2);
+  await a.act('character.hp', SPELLWEAVER, -3);
   await a.flush();
   // the precondition: the server rejected A's edit (the page has not seen the answer yet)
-  expect(a.received('error').map((error) => error.message)).toEqual(['invalid revision']);
+  expect(a.received('rejected')).toEqual([
+    expect.objectContaining({
+      seq: a.sentUpdates()[a.sentUpdates().length - 1]['seq'],
+      reason: 'collision',
+      groups: expect.arrayContaining(['value:gh-spellweaver/health'])
+    })
+  ]);
   await a.releaseIncoming();
   await settle(a, b);
 
   const server = await serverSnapshot(code);
+  expect(health(server, 'spellweaver'), "B's two changes, not A's").toBe(health(start, 'spellweaver')! - 2);
   expect(board(await a.snapshot()), 'A matches the server').toEqual(board(server));
   expect(board(await b.snapshot()), 'B matches the server').toEqual(board(server));
+  const notices = await a.notices();
+  expect(notices).toHaveLength(1);
+  expect(notices[0]).toMatch(
+    /^Your change was rejected: .*Spellweaver.*-3.*\. Another player changed Spellweaver's health at the same time\.$/
+  );
+  expect(await b.notices()).toEqual([]);
 });
 
 // "Someone pressed undo and my change vanished": an undo is a whole old game state, so an edit

@@ -38,9 +38,14 @@ test('every update names its client, its seq and what it was built on', async ({
   const { clients } = await party(browser, 'fields');
   const [a, b] = clients;
 
+  // B makes its second change before a merging server's echo of the first can arrive
+  b.holdIncoming();
   await b.act('character.hp', SPELLWEAVER, -1);
   await b.act('character.hp', SPELLWEAVER, -1);
+  await b.releaseIncoming();
   await settle(a, b);
+  // the last game state A applied before its update; a merging server echoes the update back afterwards
+  const applied = a.received('game');
   await a.act('character.hp', BRUTE, -1);
   await settle(a, b);
 
@@ -52,14 +57,15 @@ test('every update names its client, its seq and what it was built on', async ({
   // A set the party up, then applied B's second update
   const updates = a.sentUpdates();
   expect(updates.map((update) => update['seq'])).toEqual([1, 2, 3]);
-  expect(updates[1]['builtOn']).toBe('seq 1');
-  const applied = a.received('game');
+  // on its first update, or on a merging server's echo of it if that came first
+  expect(updates[1]['builtOn']).toMatch(/^(seq 1|rev \d+)$/);
   expect(updates[2]['builtOn']).toBe(`rev ${applied[applied.length - 1]['payload'].revision}`);
   expect(updates[0]['client']).not.toBe(first['client']);
 });
 
 test('without mur, a client applies every game state and resends nothing, as before', async ({ browser }) => {
-  const { code, clients } = await party(browser, 'no-mur');
+  // a merging server sends the flag, take it out
+  const { code, clients } = await party(browser, 'no-mur', ['A', 'B'], { mur: false });
   const [a, b] = clients;
   const start = await serverSnapshot(code);
 
@@ -93,11 +99,12 @@ test('with mur, a game state behind the own updates is skipped and a later one a
 
   await crossWithTwoUpdates(a, b);
   const seq = a.sentUpdates()[a.sentUpdates().length - 1]['seq'];
-  const held = a.received('game').slice(-2);
+  // B's first change, then (from a merging server) A's own update echoed back, then B's second change
+  const held = a.received('game').slice(a.serverMerges ? -3 : -2);
   expect(
     held.map((message) => message['ack']),
-    'the first state lacks A’s update, the second has it'
-  ).toEqual([seq - 1, seq]);
+    'the first state lacks A’s update, the later ones have it'
+  ).toEqual(a.serverMerges ? [seq - 1, seq, seq] : [seq - 1, seq]);
 
   const undosBefore = await undos(a);
   await a.releaseIncoming(1);
@@ -109,11 +116,18 @@ test('with mur, a game state behind the own updates is skipped and a later one a
 
   await a.releaseIncoming();
   await settle(a, b);
-  // applied: until the server merges, it dropped A's change, so A shows B's two changes only
   const server = await serverSnapshot(code);
   expect(health(server, 'spellweaver')).toBe(health(start, 'spellweaver')! - 2);
   expect(board(await a.snapshot())).toEqual(board(server));
-  expect(await undos(a)).toBe(undosBefore + 1);
+  if (a.serverMerges) {
+    // applied: the server merged A's change with B's two
+    expect(health(server, 'brute')).toBe(health(start, 'brute')! - 2);
+    // (the echo of A's own update takes an undo snapshot too, until step 8 keys the log by server revision)
+  } else {
+    // applied: a server that doesn't merge dropped A's change, so A shows B's two changes only
+    expect(health(server, 'brute')).toBe(health(start, 'brute'));
+    expect(await undos(a)).toBe(undosBefore + 1);
+  }
 });
 
 test('with mur, a reconnect resends an unacknowledged update exactly once', async ({ browser }) => {
@@ -132,7 +146,12 @@ test('with mur, a reconnect resends an unacknowledged update exactly once', asyn
 
   const copies = () => a.sentUpdates().filter((update) => update['seq'] === lost['seq']);
   expect(copies(), 'the lost update and one resend').toHaveLength(2);
-  expect(copies()[1], 'the same seq, base and game').toEqual(lost);
+  const { base, ...resent } = copies()[1];
+  expect(resent, 'the same seq, builtOn and game').toEqual(lost);
+  if (lost['builtOn'].startsWith('rev ')) {
+    // with the game state it was built on, in case the server pruned it meanwhile
+    expect(base?.revision).toBe(Number(lost['builtOn'].substring(4)));
+  }
   const server = await serverSnapshot(code);
   expect(health(server, 'brute')).toBe(health(start, 'brute')! - 2);
   expect(board(await a.snapshot())).toEqual(board(server));

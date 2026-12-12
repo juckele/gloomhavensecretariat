@@ -1,5 +1,9 @@
 import { Browser, BrowserContext, expect, Page, WebSocketRoute } from '@playwright/test';
+import { ChildProcess, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 export const SERVER_PORT = Number(process.env['GHS_SERVER_PORT'] || 8099);
 export const SERVER_HTTP = `http://localhost:${SERVER_PORT}`;
@@ -16,10 +20,13 @@ const GAME_TYPES = ['game', 'game-undo', 'game-redo'];
 
 export type ClientOptions = {
   /**
-   * Adds the multi-user sync capability flag (`"mur": 1`) to the server's reply to `request-game` on its way to
-   * the page, so a client runs its merging-server path against a server that sends acks but doesn't merge yet.
+   * `true` adds the multi-user sync capability flag (`"mur": 1`) to the server's reply to `request-game` on its way
+   * to the page, so a client runs its merging-server path against a server that sends acks but doesn't merge yet.
+   * `false` takes it out, so a client behaves as with a server that doesn't merge. Unset, the reply passes as sent.
    */
   mur?: boolean;
+  /** the port of the server to connect to, for a server of the test's own (`startServer()`) */
+  port?: number;
 };
 
 /**
@@ -77,6 +84,8 @@ export class Client {
   private connectedWaiters: (() => void)[] = [];
   // request-game messages the page sent whose reply hasn't come back yet
   private pendingRequests = 0;
+  /** the server itself sent the capability flag on its last reply to request-game: it merges */
+  serverMerges = false;
 
   private constructor(
     readonly name: string,
@@ -100,7 +109,8 @@ export class Client {
         console.log(`[${name}] ${msg.type()}: ${msg.text()}`);
       }
     });
-    await page.routeWebSocket(new RegExp(`localhost:${SERVER_PORT}`), (ws) => {
+    const port = options.port ?? SERVER_PORT;
+    await page.routeWebSocket(new RegExp(`localhost:${port}`), (ws) => {
       client.clientSocket = ws;
       const server = ws.connectToServer();
       client.server = server;
@@ -118,8 +128,12 @@ export class Client {
         // the reply to request-game is the first game message after it
         if (message.type === 'game' && client.pendingRequests > 0) {
           client.pendingRequests--;
-          if (client.options.mur) {
+          client.serverMerges = message['mur'] !== undefined;
+          if (client.options.mur === true) {
             message['mur'] = 1;
+            text = JSON.stringify(message);
+          } else if (client.options.mur === false && message['mur'] !== undefined) {
+            delete message['mur'];
             text = JSON.stringify(message);
           }
         }
@@ -171,7 +185,7 @@ export class Client {
         w.settingsManager.storeSettings();
         w.gameManager.serverSyncManager.connect();
       },
-      [SERVER_PORT, this.code] as const
+      [this.options.port ?? SERVER_PORT, this.code] as const
     );
     await connected;
     await this.processed();
@@ -294,6 +308,25 @@ export class Client {
     return project(await this.page.evaluate(() => (window as any).gameManager.game.toModel()));
   }
 
+  /** the rejection notices on screen, their text */
+  async notices(): Promise<string[]> {
+    return (await this.page.locator('.rejection-notice').allInnerTexts()).map((text) => text.replace(/\s+/g, ' ').trim());
+  }
+
+  /** the rejected entries in the log: the change's label and the server's reason */
+  async rejectedLog(): Promise<{ info: string[]; reason: string; groups: string[]; rejectedType: string }[]> {
+    return this.page.evaluate(() =>
+      (window as any).gameManager.historyManager.log
+        .filter((entry: any) => entry.type === 'rejected')
+        .map((entry: any) => ({ info: entry.info, reason: entry.reason, groups: entry.groups, rejectedType: entry.rejectedType }))
+    );
+  }
+
+  /** the undo snapshots on the client's stack */
+  async undos(): Promise<number> {
+    return this.page.evaluate(() => (window as any).gameManager.stateManager.undos.length);
+  }
+
   async close() {
     await this.context.close();
   }
@@ -317,14 +350,14 @@ export function newCode(label: string): string {
   return `mu-${label}-${randomUUID()}`;
 }
 
-export async function serverGame(code: string): Promise<any> {
-  const response = await fetch(`${SERVER_HTTP}/game`, { headers: { Authorization: code } });
+export async function serverGame(code: string, port: number = SERVER_PORT): Promise<any> {
+  const response = await fetch(`http://localhost:${port}/game`, { headers: { Authorization: code } });
   expect(response.ok, `GET /game for ${code}: ${response.status}`).toBeTruthy();
   return response.json();
 }
 
-export async function serverSnapshot(code: string): Promise<Snapshot> {
-  return project(await serverGame(code));
+export async function serverSnapshot(code: string, port: number = SERVER_PORT): Promise<Snapshot> {
+  return project(await serverGame(code, port));
 }
 
 export function project(model: any): Snapshot {
@@ -363,6 +396,7 @@ export async function party(
   options: ClientOptions = {}
 ): Promise<{ code: string; clients: Client[] }> {
   const code = newCode(label);
+  const port = options.port ?? SERVER_PORT;
   const first = await Client.open(browser, names[0], code, options);
   await first.act('character.add', 'gh', 'brute', 1, 1);
   await first.act('character.add', 'gh', 'spellweaver', 1, 2);
@@ -372,9 +406,76 @@ export async function party(
   }
   await settle(...clients);
   for (const client of clients) {
-    expect(board(await client.snapshot()), `${client.name} starts with the party`).toEqual(board(await serverSnapshot(code)));
+    expect(board(await client.snapshot()), `${client.name} starts with the party`).toEqual(board(await serverSnapshot(code, port)));
   }
   return { code, clients };
+}
+
+/**
+ * A ghs-server of the test's own, on its own port, that the test can stop and start again: its home folder (database,
+ * settings) stays until `dispose()`, a restart only loses what the server keeps in memory. It merges if the suite's
+ * server does (`GHSSERVER_MERGE`).
+ */
+export class TestServer {
+  private process: ChildProcess | undefined;
+  private readonly home = mkdtempSync(join(tmpdir(), 'ghs-e2e-own-'));
+
+  constructor(readonly port: number) {}
+
+  async start() {
+    const process_ = spawn('bash', [join(__dirname, 'start-server.sh')], {
+      env: { ...process.env, GHS_SERVER_PORT: '' + this.port, GHS_SERVER_HOME: this.home },
+      detached: true,
+      stdio: 'ignore'
+    });
+    this.process = process_;
+    await expect
+      .poll(
+        async () => {
+          if (process_.exitCode !== null) {
+            throw new Error(`the server on port ${this.port} exited with ${process_.exitCode}`);
+          }
+          try {
+            await fetch(`http://localhost:${this.port}/game`);
+            return true;
+          } catch {
+            return false;
+          }
+        },
+        { message: `the server on port ${this.port} starts`, timeout: 60_000, intervals: [250] }
+      )
+      .toBe(true);
+  }
+
+  async stop() {
+    const process_ = this.process;
+    this.process = undefined;
+    if (!process_ || process_.exitCode !== null) {
+      return;
+    }
+    const exited = new Promise((resolve) => process_.once('exit', resolve));
+    // the script and the java process it started
+    process.kill(-process_.pid!, 'SIGTERM');
+    await exited;
+    await expect
+      .poll(
+        async () => {
+          try {
+            await fetch(`http://localhost:${this.port}/game`);
+            return false;
+          } catch {
+            return true;
+          }
+        },
+        { message: `the server on port ${this.port} stops`, timeout: 30_000 }
+      )
+      .toBe(true);
+  }
+
+  async dispose() {
+    await this.stop();
+    rmSync(this.home, { recursive: true, force: true });
+  }
 }
 
 /**

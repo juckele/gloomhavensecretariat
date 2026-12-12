@@ -1,6 +1,6 @@
 # Multi-user sync tests
 
-These tests play races between several real GHS clients and a real ghs-server, and check that every player's change survives and that every client ends up showing the same game. `conflicts.spec.ts` covers changes that cross on the way to the server, `undo.spec.ts` covers how table-wide undo should behave, `lockout.spec.ts` the input lockouts, `mur.spec.ts` the multi-user sync fields. Today 5 tests fail and 18 pass, the same way on every run (against a server without acks, 2 of the `mur.spec.ts` tests are skipped). The passing ones guard behavior that a fix must keep.
+These tests play races between several real GHS clients and a real ghs-server, and check that every player's change survives and that every client ends up showing the same game. `conflicts.spec.ts` covers changes that cross on the way to the server, `undo.spec.ts` covers how table-wide undo should behave, `lockout.spec.ts` the input lockouts, `mur.spec.ts` the multi-user sync fields, `rejections.spec.ts` what a client does when a merging server rejects its change. Against a merging server (MUR step 5 with `GHSSERVER_MERGE=true`) all 27 pass. Against a server that doesn't merge, the 5 `conflicts.spec.ts` tests below the control fail and the 4 `rejections.spec.ts` tests are skipped, the same way on every run (against a server without acks, 2 of the `mur.spec.ts` tests are skipped too). The passing ones guard behavior that a fix must keep.
 
 Each client runs in its own browser context. The harness routes each client's websocket through a gate it can hold and release, so a race that needs two players tapping within a few hundred milliseconds of each other happens in the same order every time. Actions go through `commandManager.execute()`, the same path a tap in the UI takes (`before()`, the change, `after()`, send).
 
@@ -12,7 +12,7 @@ You need a ghs-server jar (Java 17+, `mvn -DskipTests package` in [ghs-server](h
 GHS_SERVER_JAR=/path/to/ghs-server/target/ghs-server-v1.3.0.jar npx playwright test -c e2e/multiuser
 ```
 
-The config starts the server on port 8099, with a throwaway home folder so it never touches `~/.ghs`, and `ng serve` on port 4299. `GHS_JAVA` picks the java binary, `GHS_SERVER_PORT` and `GHS_CLIENT_PORT` move the ports, and `GHS_BROWSER_CHANNEL=chrome` uses an installed Chrome instead of Playwright's Chromium.
+The config starts the server on port 8099, with a throwaway home folder so it never touches `~/.ghs`, and `ng serve` on port 4299. `GHS_JAVA` picks the java binary, `GHS_SERVER_PORT` and `GHS_CLIENT_PORT` move the ports, `GHSSERVER_MERGE=true` turns on a MUR server's merge, and `GHS_BROWSER_CHANNEL=chrome` uses an installed Chrome instead of Playwright's Chromium. The server restart test starts a server of its own on the next port (`TestServer` in `harness.ts`), with a home folder it keeps across the restart (`GHS_SERVER_HOME` in `start-server.sh`).
 
 ## How sync works today
 
@@ -36,7 +36,7 @@ So two changes made from the same revision can't both survive. The maintainer de
 
 **a quick double edit does not erase another player's edit it never saw.** Same race, checked on the server: B's second update is built without A's change, but its revision is higher, so it replaces the game and A's damage to the Brute is gone (10 instead of 8). An update carries no base revision, so the server can't tell "B has seen A's change" from "B hasn't".
 
-**a client whose edit was rejected as stale ends up showing the server state.** B makes two changes, and A edits before hearing about either. The server answers A with `invalid revision`, but by the time A handles that error it has applied both of B's games. `onErrorMessage` undoes A's last undo step, which is the snapshot taken before B's second game, not A's own edit. A ends up showing B's first change only (Spellweaver at 5, server at 4) and diverges from the server.
+**a client whose edit was rejected as stale ends up showing the server state.** B makes two changes to the Spellweaver's health, and A changes it too before hearing about either. A merging server rejects A's change: it changed the same value as B's since its base (`rejected`, collision group `value:gh-spellweaver/health`). A shows the server's game, with B's changes and without its own, and a notice that its change was rejected. Before the merge the server answered A with `invalid revision`, but by the time A handled that error it had applied both of B's games, so `onErrorMessage` undid B's second change instead of A's own, and A diverged from the server.
 
 **an edit made while another player undoes survives the undo.** A's undo button offers A's own Brute change (the test checks that), and B makes a change at the same moment. The undo is a whole older game with a new revision, so it goes through the same equal-revision path and B's change is dropped.
 
@@ -82,11 +82,25 @@ It also covers windows with unsaved changes (implementation step 9). The figure 
 
 **without mur, a client applies every game state and resends nothing, as before.** A game state that lacks the client's own change still replaces it on screen, and an update lost with the connection stays lost.
 
-**with mur, a game state behind the own updates is skipped and a later one applied.** Skipped: no change on screen, no undo snapshot, but a log entry. Needs a server that sends `ack`.
+**with mur, a game state behind the own updates is skipped and a later one applied.** Skipped: no change on screen, no undo snapshot, but a log entry. A merging server also echoes A's own update back, merged with B's first change, and A ends up with all three changes; a server that doesn't merge dropped A's change. Needs a server that sends `ack`.
 
-**with mur, a reconnect resends an unacknowledged update exactly once.** The same message, once, and a later reconnect after the server acknowledged it resends nothing. Needs a server that sends `ack`.
+**with mur, a reconnect resends an unacknowledged update exactly once.** The same message, once, with the game state it was built on (`base`) added in case the server pruned it, and a later reconnect after the server acknowledged it resends nothing. Needs a server that sends `ack`.
+
+`Client.serverMerges` says whether the server itself sent the flag, and `party(..., { mur: false })` takes the flag out of a merging server's reply.
 
 `Gate.release(count)` delivers only the first held messages, and `Gate.drop()` throws held messages away, as a dropped connection does. Calling `connect()` again reconnects.
+
+## Rejections
+
+`rejections.spec.ts` covers implementation step 7. A merging server rejects an update that changed a collision group another player changed since the update's base, and every later update built on it (`rejected-base`). The client drops them, so none is resent, and applies the game state that follows, back to its undo stack from before them. Each is logged as rejected, and the player gets a notice for the changes they made on this device. These tests need a merging server and are skipped without one.
+
+**the later of two changes to the same value is rejected, and only its player is told.** A and B change the Spellweaver's health at the same moment. B's is rejected; B shows A's value, the notice "Your change was rejected: … Another player changed Spellweaver's health at the same time.", a rejected log entry and no undo snapshot for it. A sees no notice.
+
+**a rejection carries forward to the changes built on it, and the notice lists them all.** B makes two changes, the second built on the first. Both are dropped, one notice lists both, and a reconnect sends neither again.
+
+**a rejected automatic change is only logged.** B's automatic change (as removing dead standees makes one) collides with A's. No notice, a rejected log entry.
+
+**after a server restart, a resent change is not confirmed and not applied twice.** The server applies A's change, the answer is lost, and the server restarts, so it no longer knows which of A's updates it handled. A resends, and the server rejects it as `not-confirmed` instead of applying it twice. A shows "Not confirmed: … The connection was interrupted; check the board." A new change after the restart lands.
 
 ## Server-side tests
 
@@ -94,4 +108,4 @@ The server repository has the main root cause as a fast JUnit test, `MultiUserCo
 
 ## Not covered yet
 
-Two players changing the same thing at the same moment (both damaging the Brute) is a real conflict, and what should happen there is a design choice. These tests only use changes to different things, which a merge (or an operation-based protocol) could keep both of.
+Decks drawn or shuffled by two players at once, a reconnect after the server pruned a base, mixed tables of MUR and non-MUR clients, and the log and undo by server revision (see the Tests table in `docs/multi-user-resilience.md`).
