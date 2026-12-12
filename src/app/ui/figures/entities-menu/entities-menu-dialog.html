@@ -428,6 +428,8 @@
               </span>
             }
 
+            <ng-container *ngTemplateOutlet="remoteChanges; context: { $implicit: ['health'] }"></ng-container>
+
             <!-- TRAP DAMAGE/HEAL -->
             @if (!!entity && isTrapSummon) {
               @let summon = gameManager.toSummon(entity);
@@ -504,6 +506,8 @@
             }
           }
 
+          <ng-container *ngTemplateOutlet="remoteChanges; context: { $implicit: ['trapDamage', 'trapHeal'] }"></ng-container>
+
           <!-- XP -->
           @if (!bb && !!entity && gameManager.isCharacter(entity)) {
             @let character = gameManager.toCharacter(entity);
@@ -536,6 +540,8 @@
               </ghs-pointer-input>
             </span>
 
+            <ng-container *ngTemplateOutlet="remoteChanges; context: { $implicit: ['experience'] }"></ng-container>
+
             <!-- LOOT -->
             @if (
               !bb &&
@@ -565,6 +571,8 @@
                 </ghs-pointer-input>
               </span>
             }
+
+            <ng-container *ngTemplateOutlet="remoteChanges; context: { $implicit: ['loot'] }"></ng-container>
 
             <!-- CHARACTER TOKEN -->
             @if (!bb) {
@@ -632,6 +640,8 @@
               }
             }
           }
+
+          <ng-container *ngTemplateOutlet="remoteChanges; context: { $implicit: ['token', 'tokenValues'] }"></ng-container>
 
           <!-- BLESS -->
           @if (
@@ -938,6 +948,8 @@
             </span>
           }
 
+          <ng-container *ngTemplateOutlet="remoteChanges; context: { $implicit: ['objectiveNumber'] }"></ng-container>
+
           <!-- OBJECTIVE MARKER -->
           @if (!!figure && gameManager.isObjectiveContainer(figure)) {
             @let objective = gameManager.toObjectiveContainer(figure);
@@ -990,6 +1002,8 @@
               </ghs-pointer-input>
             </span>
           }
+
+          <ng-container *ngTemplateOutlet="remoteChanges; context: { $implicit: ['objectiveMarker'] }"></ng-container>
 
           @if (!!entity && gameManager.isSummon(entity)) {
             @let summon = gameManager.toSummon(entity);
@@ -1076,6 +1090,8 @@
                 </ghs-pointer-input>
               </span>
             }
+
+            <ng-container *ngTemplateOutlet="remoteChanges; context: { $implicit: ['maxHealth'] }"></ng-container>
 
             @if (isTrapSummon) {
               <span class="item" [ghs-tooltip]="'entities.trap.apply'">
@@ -1827,4 +1843,18 @@
       </div>
     }
   </div>
+
+  <!-- another player changed a field this window holds an unsaved change to -->
+  <ng-template #remoteChanges let-fields>
+    @for (warning of remoteChangeHelper.warningsFor(fields); track warning.id) {
+      <span class="remote-change">
+        <img class="ghs-svg" src="./assets/images/warning.svg" />
+        <span
+          [ghs-label]="'entities.remoteChange'"
+          [ghs-label-args]="[warning.name, '%entities.remoteChange.field.' + warning.field + '%']"
+          [ghs-label-args-replace]="false"
+        ></span>
+      </span>
+    }
+  </ng-template>
 </div>

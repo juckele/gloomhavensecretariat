@@ -352,6 +352,118 @@ describe('EntitiesMenuDialogComponent', () => {
     });
   });
 
+  describe("unsaved changes under another player's change", () => {
+    afterEach(() => {
+      gameManager.lockoutManager.clear();
+    });
+
+    function monsterWindow() {
+      const { monster, entity } = buildMonster();
+      gameManager.game.figures = [monster];
+      return { monster, entity, component: createComponent({ figure: monster, entity }) };
+    }
+
+    function arrives(change: (model: any) => void) {
+      const before: any = JSON.parse(JSON.stringify(gameManager.game.toModel()));
+      const after: any = JSON.parse(JSON.stringify(before));
+      change(after);
+      gameManager.lockoutManager.lockChanges(before, after);
+    }
+
+    it('warns when another player changes a field the window holds a change to, and keeps the change', () => {
+      settingsManager.settings.inputLockout = 1000;
+      const { entity, component } = monsterWindow();
+      component.healthHelper.changeHealth(-2);
+      arrives((model) => (model.monsters[0].entities[0].health = 7));
+      expect(component.remoteChangeHelper.warningsFor(['health'])).toEqual([
+        { field: 'health', name: '%data.monster.bandit-guard% 1', change: '-2', id: 'health:gh-bandit-guard/1' }
+      ]);
+      expect(component.health).toBe(-2);
+      expect(component.locked('health')).toBe(true);
+      expect(entity.health).toBe(10);
+    });
+
+    it('warns with lockouts turned off too', () => {
+      settingsManager.settings.inputLockout = 0;
+      const { component } = monsterWindow();
+      component.healthHelper.changeHealth(-1);
+      arrives((model) => (model.monsters[0].entities[0].health = 7));
+      expect(component.remoteChangeHelper.warningsFor(['health']).length).toBe(1);
+      expect(component.locked('health')).toBe(false);
+    });
+
+    it('does not warn without an unsaved change to that field', () => {
+      settingsManager.settings.inputLockout = 1000;
+      const { component } = monsterWindow();
+      arrives((model) => (model.monsters[0].entities[0].health = 7));
+      expect(component.remoteChangeHelper.warnings()).toEqual([]);
+      expect(component.locked('health')).toBe(true);
+    });
+
+    it('does not warn when another player changes a different field', () => {
+      const { component } = monsterWindow();
+      component.healthHelper.changeHealth(-2);
+      component.remoteChangeHelper.remoteChange(['value:gh-bandit-guard/1/maxHealth', 'value:gh-bandit-guard/3/health', 'undo']);
+      expect(component.remoteChangeHelper.warnings()).toEqual([]);
+    });
+
+    it('keeps the warning after the lockout and drops it once the player changes the field', () => {
+      const { component } = monsterWindow();
+      component.healthHelper.changeHealth(-2);
+      component.remoteChangeHelper.remoteChange(['value:gh-bandit-guard/1/health']);
+      component.ngDoCheck();
+      expect(component.remoteChangeHelper.warningsFor(['health']).length).toBe(1);
+      component.healthHelper.changeHealth(1);
+      component.ngDoCheck();
+      component.healthHelper.changeHealth(-1);
+      component.ngDoCheck();
+      expect(component.remoteChangeHelper.warningsFor(['health'])).toEqual([]);
+      expect(component.health).toBe(-2);
+    });
+
+    it("warns for a character's experience and loot, each by its own field", () => {
+      const character = buildCharacter();
+      gameManager.game.figures = [character];
+      const component = createComponent({ figure: character, entity: character });
+      component.experience = 2;
+      component.loot = -1;
+      component.remoteChangeHelper.remoteChange(['value:gh-brute/experience']);
+      expect(component.remoteChangeHelper.warningsFor(['experience']).map((warning) => warning.field)).toEqual(['experience']);
+      expect(component.remoteChangeHelper.warningsFor(['loot'])).toEqual([]);
+      component.remoteChangeHelper.remoteChange(['value:gh-brute/loot', 'value:gh-brute/health']);
+      expect(component.remoteChangeHelper.warnings().map((warning) => warning.field)).toEqual(['experience', 'loot']);
+    });
+
+    it('warns for maximum health and for token values held in an array', () => {
+      const character = buildCharacter();
+      gameManager.game.figures = [character];
+      const component = createComponent({ figure: character, entity: character });
+      component.maxHealth = 1;
+      component.characterTokenValues = [0, 2];
+      component.remoteChangeHelper.remoteChange(['value:gh-brute/maxHealth', 'value:gh-brute/tokenValues']);
+      expect(component.remoteChangeHelper.warnings().map((warning) => warning.field)).toEqual(['maxHealth', 'tokenValues']);
+    });
+
+    it('stops listening when the window is destroyed', () => {
+      const { monster, entity } = buildMonster();
+      gameManager.game.figures = [monster];
+      TestBed.configureTestingModule({
+        imports: [EntitiesMenuDialogComponent],
+        providers: [
+          { provide: DIALOG_DATA, useValue: { figure: monster, entity } },
+          { provide: DialogRef, useValue: { closed: { subscribe: () => {} }, close: () => {} } },
+          { provide: Dialog, useValue: {} }
+        ]
+      });
+      const fixture = TestBed.createComponent(EntitiesMenuDialogComponent);
+      const component = fixture.componentInstance;
+      component.healthHelper.changeHealth(-1);
+      fixture.destroy();
+      arrives((model) => (model.monsters[0].entities[0].health = 7));
+      expect(component.remoteChangeHelper.warnings()).toEqual([]);
+    });
+  });
+
   describe('before', () => {
     it('records an undo entry without throwing', () => {
       const component = createComponent({});

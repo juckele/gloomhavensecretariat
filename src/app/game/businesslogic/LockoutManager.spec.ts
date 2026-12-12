@@ -157,6 +157,34 @@ describe('LockoutManager', () => {
     expect(lockoutManager.undoLocked()).toBe(false);
   });
 
+  it("tells listeners what another player's change touched, after locking it", () => {
+    settingsManager.settings.inputLockout = 1000;
+    const before = model();
+    const after = JSON.parse(JSON.stringify(before));
+    after.characters[0].health = 7;
+    const heard: { keys: string[]; locked: boolean }[] = [];
+    const stop = lockoutManager.onRemoteChange((keys) =>
+      heard.push({ keys: [...keys].sort(), locked: lockoutManager.locked('value:gh-brute/health') })
+    );
+    lockoutManager.lockChanges(before, after);
+    stop();
+    lockoutManager.lockChanges(before, after);
+    expect(heard).toEqual([{ keys: ['undo', 'value:gh-brute/health'], locked: true }]);
+  });
+
+  it('tells listeners about a change when the period is 0, and locks nothing', () => {
+    settingsManager.settings.inputLockout = 0;
+    const before = model();
+    const after = JSON.parse(JSON.stringify(before));
+    after.characters[0].experience = 3;
+    const heard: string[][] = [];
+    const stop = lockoutManager.onRemoteChange((keys) => heard.push([...keys].sort()));
+    lockoutManager.lockChanges(before, after);
+    stop();
+    expect(heard).toEqual([['undo', 'value:gh-brute/experience']]);
+    expect(lockoutManager.locked('value:gh-brute/experience')).toBe(false);
+  });
+
   it("locks what another player's game changed when it arrives", () => {
     vi.spyOn(storageManager, 'writeGameModel').mockResolvedValue(undefined);
     vi.spyOn(storageManager, 'writeArray').mockResolvedValue(undefined);

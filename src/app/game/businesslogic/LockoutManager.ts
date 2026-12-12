@@ -178,6 +178,7 @@ export class LockoutManager {
   game: Game;
   private until: Map<string, number> = new Map();
   private timeout: any;
+  private listeners: Set<(keys: string[]) => void> = new Set();
 
   /** bumped when a lockout starts or ends, so a template that asks `locked()` renders again */
   readonly changed = signal(0);
@@ -188,9 +189,24 @@ export class LockoutManager {
 
   /** locks what another player's change touched, given the game before and after it was applied */
   lockChanges(before: GameModel, after: GameModel) {
-    if (settingsManager.settings.inputLockout > 0) {
-      this.lock(lockoutKeys(before, after));
+    const lock = settingsManager.settings.inputLockout > 0;
+    if (!lock && !this.listeners.size) {
+      return;
     }
+    const keys = lockoutKeys(before, after);
+    if (lock) {
+      this.lock(keys);
+    }
+    this.listeners.forEach((listener) => listener(keys));
+  }
+
+  /**
+   * Calls `listener` with the lockout keys of every change another player makes, after they're locked, whether or not
+   * lockouts are turned on. Returns the function that stops it.
+   */
+  onRemoteChange(listener: (keys: string[]) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
   }
 
   lock(keys: string[], period: number = settingsManager.settings.inputLockout) {

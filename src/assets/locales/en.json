@@ -676,6 +676,21 @@
       "old": "Fallback to old Entity Menu",
       "oldEvent": "Fallback to old Event Effects Menu"
     },
+    "remoteChange": {
+      "": "Another player changed {0}'s {1} while you were editing it.",
+      "field": {
+        "experience": "experience",
+        "health": "health",
+        "loot": "loot",
+        "maxHealth": "maximum health",
+        "objectiveMarker": "marker",
+        "objectiveNumber": "number",
+        "token": "tokens",
+        "tokenValues": "tokens",
+        "trapDamage": "trap damage",
+        "trapHeal": "trap heal"
+      }
+    },
     "title": {
       "character": "{0}",
       "monster": "{0}",

@@ -1,6 +1,6 @@
 # Multi-user sync tests
 
-These tests play races between several real GHS clients and a real ghs-server, and check that every player's change survives and that every client ends up showing the same game. `conflicts.spec.ts` covers changes that cross on the way to the server, `undo.spec.ts` covers how table-wide undo should behave, `lockout.spec.ts` the input lockouts, `mur.spec.ts` the multi-user sync fields. Today 5 tests fail and 14 pass, the same way on every run (against a server without acks, 2 of the `mur.spec.ts` tests are skipped). The passing ones guard behavior that a fix must keep.
+These tests play races between several real GHS clients and a real ghs-server, and check that every player's change survives and that every client ends up showing the same game. `conflicts.spec.ts` covers changes that cross on the way to the server, `undo.spec.ts` covers how table-wide undo should behave, `lockout.spec.ts` the input lockouts, `mur.spec.ts` the multi-user sync fields. Today 5 tests fail and 17 pass, the same way on every run (against a server without acks, 2 of the `mur.spec.ts` tests are skipped). The passing ones guard behavior that a fix must keep.
 
 Each client runs in its own browser context. The harness routes each client's websocket through a gate it can hold and release, so a race that needs two players tapping within a few hundred milliseconds of each other happens in the same order every time. Actions go through `commandManager.execute()`, the same path a tap in the UI takes (`before()`, the change, `after()`, send).
 
@@ -63,6 +63,14 @@ The undo dialog's undo button and its multi-step undo (clicking an older entry) 
 ## Input lockouts
 
 `lockout.spec.ts` covers the lockout on other controls: another player's change to fire locks fire on this screen and leaves ice live, another player's change to a character's health locks the health buttons in an open figure window (which shows the new value), and a player's own change locks nothing.
+
+It also covers windows with unsaved changes (implementation step 9). The figure window applies its change as a difference when it closes, so another player's change to the same field meanwhile would be added to silently:
+
+**another player's change to a field the open window holds a change to warns and keeps both.** A marks Spellweaver −2 and leaves the window open, B takes 3 off. A's window warns at once, shows B's change with A's −2 on top, and locks health for the lockout period. The warning outlasts the lockout. Closing the window applies A's −2 on top of B's −3.
+
+**another player's change to a different field doesn't warn the open window.** B changes Spellweaver's experience and the Brute's health while A holds −2 on Spellweaver's health.
+
+**another player's change to a field the open window holds no change to locks it without a warning.** Case 3: the new value shows and the field locks, nothing more.
 
 ## Multi-user sync fields
 

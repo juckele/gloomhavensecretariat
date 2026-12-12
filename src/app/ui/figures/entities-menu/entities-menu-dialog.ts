@@ -1,8 +1,8 @@
 import { Dialog, DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { DragDropModule } from '@angular/cdk/drag-drop';
 import { Overlay } from '@angular/cdk/overlay';
-import { NgClass } from '@angular/common';
-import { Component, ElementRef, HostListener, inject } from '@angular/core';
+import { NgClass, NgTemplateOutlet } from '@angular/common';
+import { Component, DestroyRef, DoCheck, ElementRef, HostListener, inject } from '@angular/core';
 import { GameManager } from 'src/app/game/businesslogic/GameManager';
 import { GhsManager } from 'src/app/game/businesslogic/GhsManager';
 import { gameManager, settingsManager } from 'src/app/game/businesslogic/Managers';
@@ -36,6 +36,7 @@ import { HealthHelper } from 'src/app/ui/figures/entities-menu/helpers/health';
 import { MarkerHelper } from 'src/app/ui/figures/entities-menu/helpers/marker';
 import { MonsterHelper } from 'src/app/ui/figures/entities-menu/helpers/monster';
 import { ObjectiveHelper } from 'src/app/ui/figures/entities-menu/helpers/objective';
+import { RemoteChangeHelper } from 'src/app/ui/figures/entities-menu/helpers/remote-changes';
 import { ShieldRetaliateHelper } from 'src/app/ui/figures/entities-menu/helpers/shield-retaliate';
 import { SpecialActionsHelper } from 'src/app/ui/figures/entities-menu/helpers/special-actions';
 import { TrapHelper } from 'src/app/ui/figures/entities-menu/helpers/trap';
@@ -57,6 +58,7 @@ import { ValueSignDirective } from 'src/app/ui/helper/ValueSign';
   imports: [
     DragDropModule,
     NgClass,
+    NgTemplateOutlet,
     GhsLabelDirective,
     GhsTooltipDirective,
     PointerInputDirective,
@@ -77,7 +79,7 @@ import { ValueSignDirective } from 'src/app/ui/helper/ValueSign';
   templateUrl: 'entities-menu-dialog.html',
   styleUrls: ['./entities-menu-dialog.scss']
 })
-export class EntitiesMenuDialogComponent {
+export class EntitiesMenuDialogComponent implements DoCheck {
   dialogRef = inject(DialogRef);
   dialog = inject(Dialog);
   overlay = inject(Overlay);
@@ -204,6 +206,7 @@ export class EntitiesMenuDialogComponent {
   markerHelper: MarkerHelper;
   monsterHelper: MonsterHelper;
   objectiveHelper: ObjectiveHelper;
+  remoteChangeHelper: RemoteChangeHelper;
   shieldRetaliateHelper: ShieldRetaliateHelper;
   specialActionsHelper: SpecialActionsHelper;
   trapHelper: TrapHelper;
@@ -231,6 +234,7 @@ export class EntitiesMenuDialogComponent {
     this.markerHelper = new MarkerHelper(this);
     this.monsterHelper = new MonsterHelper(this);
     this.objectiveHelper = new ObjectiveHelper(this);
+    this.remoteChangeHelper = new RemoteChangeHelper(this);
     this.shieldRetaliateHelper = new ShieldRetaliateHelper(this);
     this.specialActionsHelper = new SpecialActionsHelper(this);
     this.trapHelper = new TrapHelper(this);
@@ -272,6 +276,9 @@ export class EntitiesMenuDialogComponent {
       this.update();
     }
 
+    const stopRemoteChanges = gameManager.lockoutManager.onRemoteChange((keys) => this.remoteChangeHelper.remoteChange(keys));
+    inject(DestroyRef).onDestroy(stopRemoteChanges);
+
     this.dialogRef.closed.subscribe({
       next: (forced) => {
         if (!forced) {
@@ -279,6 +286,10 @@ export class EntitiesMenuDialogComponent {
         }
       }
     });
+  }
+
+  ngDoCheck() {
+    this.remoteChangeHelper.check();
   }
 
   updateFigures(selectAll: boolean = false) {
