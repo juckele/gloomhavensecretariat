@@ -2656,6 +2656,29 @@
       "hint": "Synchronize besides the game also the settings for all clients using this option. Certainly, <b>not</b> all settings will be synced, like some options for visuals or the interface."
     },
     "undefined": "Connection not specified",
+    "upgrade": {
+      "button": {
+        "download": "Download update",
+        "openCurrent": "Open current version",
+        "openMinimum": "Open minimum version",
+        "releases": "Open releases page",
+        "reload": "Reload",
+        "restart": "Restart and update"
+      },
+      "close": "Not now",
+      "reason": {
+        "": "This server needs a newer version of the app. Offline play is still available.",
+        "android": "Download the latest APK from the releases page and install it over this one.",
+        "desktop": "Download the latest version from the releases page.",
+        "desktopReady": "An update is ready. Restart the app to install it.",
+        "web": "Reload to update your client.",
+        "webHosted": "Reload to get the latest version. If this message comes back, whoever hosts this copy of the app needs to update it.",
+        "webPinned": "This address serves version {0}. Open version {1} or higher.",
+        "webPinnedCurrent": "This address serves version {0}. Open the current version."
+      },
+      "status": "Update needed to connect to this server",
+      "title": "Update Gloomhaven Secretariat"
+    },
     "url": "Host",
     "wss": {
       "": "Secure",

@@ -129,6 +129,15 @@ export function ghsDialogConfirmKey(event: KeyboardEvent, dialog: Dialog, dialog
   );
 }
 
+// clears the caches of the service worker and reloads the app, to get the latest version
+export async function ghsClearCachesAndReload() {
+  if ('caches' in window) {
+    const keyList = await caches.keys();
+    await Promise.all(keyList.map(async (key) => await caches.delete(key)));
+  }
+  window.location.reload();
+}
+
 export function ghsCompactPortrait(): boolean {
   return (
     settingsManager.settings.automaticAttackModifierFullscreen &&

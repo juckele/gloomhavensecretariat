@@ -31,24 +31,31 @@
       </div>
 
       <div class="line">
-        @switch (gameManager.serverSyncManager.wsState()) {
-          @case (WebSocket.OPEN) {
-            <p><span [ghs-label]="'server.connected'"></span></p>
-          }
-          @case (WebSocket.CONNECTING) {
-            <p><span [ghs-label]="'server.connecting'"></span></p>
-          }
-          @case (WebSocket.CLOSING) {
-            <p><span [ghs-label]="'server.closing'"></span></p>
-          }
-          @case (WebSocket.CLOSED) {
-            <p><span [ghs-label]="'server.closed'"></span></p>
-          }
-          @case (-1) {
-            <p><span [ghs-label]="'server.disconnected'"></span></p>
-          }
-          @default {
-            <p><span [ghs-label]="'server.undefined'"></span></p>
+        @if (gameManager.serverSyncManager.upgradeRequired) {
+          <p class="upgrade-required">
+            <span [ghs-label]="'server.upgrade.status'"></span>
+            <a tabclick (click)="openUpgradeDialog()"><span [ghs-label]="'server.upgrade.title'"></span></a>
+          </p>
+        } @else {
+          @switch (gameManager.serverSyncManager.wsState()) {
+            @case (WebSocket.OPEN) {
+              <p><span [ghs-label]="'server.connected'"></span></p>
+            }
+            @case (WebSocket.CONNECTING) {
+              <p><span [ghs-label]="'server.connecting'"></span></p>
+            }
+            @case (WebSocket.CLOSING) {
+              <p><span [ghs-label]="'server.closing'"></span></p>
+            }
+            @case (WebSocket.CLOSED) {
+              <p><span [ghs-label]="'server.closed'"></span></p>
+            }
+            @case (-1) {
+              <p><span [ghs-label]="'server.disconnected'"></span></p>
+            }
+            @default {
+              <p><span [ghs-label]="'server.undefined'"></span></p>
+            }
           }
         }
       </div>

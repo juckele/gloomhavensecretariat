@@ -28,7 +28,7 @@ import { SettingsMenuComponent } from 'src/app/ui/header/menu/settings/settings'
 import { SubMenu } from 'src/app/ui/header/menu/sub-menu';
 import { UndoDialogComponent } from 'src/app/ui/header/menu/undo/dialog';
 import { GhsLabelDirective } from 'src/app/ui/helper/label';
-import { ghsDialogClosingHelper, ghsHasSpoilers, ghsIsSpoiled, ghsNotSpoiled } from 'src/app/ui/helper/Static';
+import { ghsClearCachesAndReload, ghsDialogClosingHelper, ghsHasSpoilers, ghsIsSpoiled, ghsNotSpoiled } from 'src/app/ui/helper/Static';
 import { TabClickDirective } from 'src/app/ui/helper/tabclick';
 import { GhsTooltipDirective } from 'src/app/ui/helper/tooltip/tooltip';
 import { TrackUUIDPipe } from 'src/app/ui/helper/trackUUID';
@@ -292,11 +292,7 @@ export class MainMenuComponent implements OnInit {
   }
 
   async clearAndRefresh() {
-    if ('caches' in window) {
-      const keyList = await caches.keys();
-      await Promise.all(keyList.map(async (key) => await caches.delete(key)));
-    }
-    window.location.reload();
+    await ghsClearCachesAndReload();
   }
 
   feedbackDialog() {

@@ -1,0 +1,44 @@
+.server-upgrade-dialog {
+  position: relative;
+  color: var(--ghs-color-white);
+  max-width: calc(var(--ghs-unit) * 60 * var(--ghs-dialog-factor));
+
+  .title {
+    font-family: var(--ghs-font-title);
+    font-size: calc(var(--ghs-unit) * 2.5 * var(--ghs-dialog-factor));
+  }
+
+  p {
+    margin: 0.5em 0;
+    font-family: var(--ghs-font-text);
+    font-size: calc(var(--ghs-unit) * 2 * var(--ghs-dialog-factor));
+  }
+
+  .reason {
+    color: var(--ghs-color-gray);
+  }
+
+  .menu {
+    display: flex;
+    justify-content: space-around;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-top: 0.5em;
+
+    a {
+      cursor: pointer;
+      font-size: calc(var(--ghs-unit) * 2.5 * var(--ghs-dialog-factor));
+      padding: 0.3em;
+      color: var(--ghs-color-gray);
+      text-decoration: none;
+
+      &:hover {
+        color: var(--ghs-color-white);
+      }
+
+      &.confirm {
+        color: var(--ghs-color-green);
+      }
+    }
+  }
+}

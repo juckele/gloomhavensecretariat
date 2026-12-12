@@ -1,5 +1,7 @@
 // API version of this client, stated with every websocket message (`api`) and REST request (header) to the GHS server.
-// A semantic version like the app's own, kept apart from package.json: it changes only when the API does. The server compares it.
+// A semantic version like the app's own, kept apart from package.json: it changes only when the API does, and then to the
+// version of the app release that ships the change, so every API version names a release (and its pinned address,
+// like v1-4-0.gloomhaven-secretariat.de). The server compares it.
 export const API_VERSION = '1.4.0';
 
 // request header with the client's API version, response header with the server's

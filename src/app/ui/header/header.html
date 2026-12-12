@@ -5,10 +5,10 @@
     </a>
   </div>
   @if (!standalone() || connection()) {
-    @if (gameManager.serverSyncManager.serverError) {
+    @if (gameManager.serverSyncManager.serverError || gameManager.serverSyncManager.upgradeRequired) {
       <img
         src="./assets/images/warning.svg"
-        [ghs-tooltip]="gameManager.serverSyncManager.serverError"
+        [ghs-tooltip]="gameManager.serverSyncManager.upgradeRequired ? 'server.upgrade.status' : gameManager.serverSyncManager.serverError"
         class="ghs-svg server-connection closed"
         [ghs-label]="'server.error'"
         [ghs-label-attribute]="'title'"

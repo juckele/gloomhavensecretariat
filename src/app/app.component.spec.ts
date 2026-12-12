@@ -1,8 +1,10 @@
+import { Dialog } from '@angular/cdk/dialog';
 import { TestBed } from '@angular/core/testing';
 import { Meta } from '@angular/platform-browser';
 import { provideRouter } from '@angular/router';
 import { AppComponent } from 'src/app/app.component';
-import { settingsManager } from 'src/app/game/businesslogic/Managers';
+import { gameManager, settingsManager } from 'src/app/game/businesslogic/Managers';
+import { ServerUpgradeDialogComponent } from 'src/app/ui/header/menu/server/upgrade/upgrade-dialog';
 
 describe('AppComponent', () => {
   let component: AppComponent;
@@ -35,6 +37,13 @@ describe('AppComponent', () => {
     const fixture = TestBed.createComponent(AppComponent);
     expect(() => fixture.detectChanges()).not.toThrow();
     expect(fixture.nativeElement.querySelector('router-outlet')).toBeTruthy();
+  });
+
+  it('opens the update dialog when the server refuses the app as too old', () => {
+    const open = vi.spyOn(TestBed.inject(Dialog), 'open').mockImplementation(() => undefined as any);
+    gameManager.serverSyncManager.upgradeRequired$.next({ apiVersion: '1.5.0', minApiVersion: '1.5.0' });
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open.mock.calls[0][0]).toBe(ServerUpgradeDialogComponent);
   });
 
   it(`should have as title 'gloomhavensecretariat'`, () => {

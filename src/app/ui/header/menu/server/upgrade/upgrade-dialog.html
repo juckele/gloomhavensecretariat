@@ -1,0 +1,26 @@
+<div class="server-upgrade-dialog">
+  <div class="title"><span [ghs-label]="'server.upgrade.title'"></span></div>
+  <p class="reason"><span [ghs-label]="'server.upgrade.reason'"></span></p>
+  <p class="platform {{ option.line }}">
+    <span
+      [ghs-label]="'server.upgrade.reason.' + option.line"
+      [ghs-label-args]="option.version ? [option.version, option.minimumVersion || ''] : []"
+      [ghs-label-args-replace]="false"
+    ></span>
+  </p>
+  <div class="menu">
+    <a class="cancel" (click)="close()"><span [ghs-label]="'server.upgrade.close'"></span></a>
+    @if (option.action === 'link') {
+      <a class="confirm {{ option.button }}" [href]="option.url" target="_blank" (click)="close()"
+        ><span [ghs-label]="'server.upgrade.button.' + option.button"></span
+      ></a>
+      @if (option.minimumUrl) {
+        <a class="confirm openMinimum" [href]="option.minimumUrl" target="_blank" (click)="close()"
+          ><span [ghs-label]="'server.upgrade.button.openMinimum'"></span
+        ></a>
+      }
+    } @else {
+      <a class="confirm {{ option.button }}" (click)="apply()"><span [ghs-label]="'server.upgrade.button.' + option.button"></span></a>
+    }
+  </div>
+</div>

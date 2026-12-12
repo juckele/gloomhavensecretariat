@@ -1,3 +1,4 @@
+import { Dialog } from '@angular/cdk/dialog';
 import { KeyValuePipe, NgClass } from '@angular/common';
 import { ChangeDetectorRef, Component, inject, OnInit } from '@angular/core';
 import { GameManager } from 'src/app/game/businesslogic/GameManager';
@@ -10,6 +11,7 @@ import { Identifier, sameIdentifier } from 'src/app/game/model/data/Identifier';
 import { Monster } from 'src/app/game/model/Monster';
 import { Permissions } from 'src/app/game/model/Permissions';
 import { ServerInfo } from 'src/app/game/model/ServerInfo';
+import { openServerUpgradeDialog } from 'src/app/ui/header/menu/server/upgrade/upgrade-dialog';
 import { GhsLabelDirective } from 'src/app/ui/helper/label';
 import { TabClickDirective } from 'src/app/ui/helper/tabclick';
 import { TrackUUIDPipe } from 'src/app/ui/helper/trackUUID';
@@ -23,6 +25,7 @@ import { environment } from 'src/environments/environment';
 })
 export class ServerMenuComponent implements OnInit {
   private ghsManager = inject(GhsManager);
+  private dialog = inject(Dialog);
 
   private cdr = inject(ChangeDetectorRef);
 
@@ -68,6 +71,15 @@ export class ServerMenuComponent implements OnInit {
 
     this.updateServer();
     this.checkServerVersion();
+
+    // the server refused this app as too old: opening the server menu tries again
+    if (gameManager.serverSyncManager.upgradeRequired) {
+      gameManager.serverSyncManager.connect();
+    }
+  }
+
+  openUpgradeDialog() {
+    openServerUpgradeDialog(this.dialog);
   }
 
   connect(url: string, port: string, code: string): void {

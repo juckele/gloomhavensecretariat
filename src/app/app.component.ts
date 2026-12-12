@@ -1,10 +1,12 @@
 import { Dialog, DialogRef } from '@angular/cdk/dialog';
 import { NgClass } from '@angular/common';
 import { Component, inject, isDevMode, OnInit } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Meta } from '@angular/platform-browser';
 import { RouterOutlet } from '@angular/router';
 import { GhsManager } from 'src/app/game/businesslogic/GhsManager';
-import { labelManager, settingsManager } from 'src/app/game/businesslogic/Managers';
+import { gameManager, labelManager, settingsManager } from 'src/app/game/businesslogic/Managers';
+import { openServerUpgradeDialog } from 'src/app/ui/header/menu/server/upgrade/upgrade-dialog';
 import { ghsDialogClosingHelper, ghsFilterInputFocus } from 'src/app/ui/helper/Static';
 @Component({
   imports: [NgClass, RouterOutlet],
@@ -27,6 +29,10 @@ export class AppComponent implements OnInit {
     this.ghsManager.uiChangeEffect(() => {
       this.applyStyle();
       this.applyAnimations();
+    });
+    // the server refused this app as too old, on every route
+    gameManager.serverSyncManager.upgradeRequired$.pipe(takeUntilDestroyed()).subscribe({
+      next: () => openServerUpgradeDialog(this.dialog)
     });
     this.dialog.afterOpened.subscribe({
       next: (dialogRef: DialogRef) => {
