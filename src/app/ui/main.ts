@@ -281,9 +281,7 @@ export class MainComponent implements OnInit {
     });
 
     window.addEventListener('focus', () => {
-      if (settingsManager.settings.serverAutoconnect && gameManager.serverSyncManager.wsState() !== WebSocket.OPEN) {
-        gameManager.serverSyncManager.connect();
-      }
+      gameManager.serverSyncManager.autoConnect();
 
       if (
         settingsManager.settings.gameClock &&
@@ -296,8 +294,8 @@ export class MainComponent implements OnInit {
 
     if (Capacitor.isNativePlatform()) {
       App.addListener('appStateChange', ({ isActive }) => {
-        if (isActive && settingsManager.settings.serverAutoconnect && gameManager.serverSyncManager.wsState() !== WebSocket.OPEN) {
-          gameManager.serverSyncManager.connect();
+        if (isActive) {
+          gameManager.serverSyncManager.autoConnect();
         }
       });
     }

@@ -1,9 +1,23 @@
+import { Subject } from 'rxjs';
 import { commandManager, gameManager, settingsManager, storageManager } from 'src/app/game/businesslogic/Managers';
+import {
+  API_HEADER,
+  API_MIN_HEADER,
+  API_VERSION,
+  UPGRADE_REQUIRED_CLOSE_CODE,
+  UPGRADE_REQUIRED_REASON,
+  UpgradeRequired
+} from 'src/app/game/model/ApiVersion';
 import { isCurrentData } from 'src/app/game/model/DataVersion';
 import { Game, GameModel } from 'src/app/game/model/Game';
 import { effectiveRevision } from 'src/app/game/model/LogEntry';
 import { Permissions } from 'src/app/game/model/Permissions';
 import { localSettings, Settings } from 'src/app/game/model/Settings';
+
+// an API version as sent by the server (a semantic version string), undefined if missing
+function apiVersionValue(value: unknown): string | undefined {
+  return (typeof value === 'string' && value.trim()) || undefined;
+}
 
 export class ServerSyncManager {
   game: Game;
@@ -12,6 +26,12 @@ export class ServerSyncManager {
   permissionBackup: Permissions | undefined;
   connectionTries: number = 0;
   serverVersion: string = '';
+  // API version of the connected server, a semantic version string; the server compares versions, the client only keeps them
+  apiVersion: string | undefined;
+  // set while the server refuses this client as too old, kept in memory only: a reload (which also updates the web app) clears it
+  upgradeRequired: UpgradeRequired | undefined;
+  // emits when the server starts refusing this client as too old
+  readonly upgradeRequired$ = new Subject<UpgradeRequired>();
   automaticTheme: boolean = true;
   gameReceived: boolean = false;
   private pendingMigration: Promise<void> | undefined;
@@ -132,6 +152,20 @@ export class ServerSyncManager {
       if (message.serverVersion) {
         this.serverVersion = message.serverVersion;
       }
+
+      if (apiVersionValue(message.apiVersion)) {
+        this.apiVersion = apiVersionValue(message.apiVersion);
+      }
+
+      if (this.isUpgradeRequired(message)) {
+        if (settingsManager.settings.logServerMessages) console.debug('WS received upgrade-required', ev);
+        this.onUpgradeRequired(message);
+        ev.target?.close();
+        return;
+      }
+
+      // the server accepts this client (again)
+      this.upgradeRequired = undefined;
 
       if (settingsManager.settings.logServerMessages) console.debug('WS received ' + message.type, ev);
       switch (message.type) {
@@ -346,6 +380,10 @@ export class ServerSyncManager {
 
   onClose(ev: Event) {
     if (settingsManager.settings.logServerMessages) console.debug('WS closed', ev);
+    // the refusal message may be lost, the close code still tells
+    if ((ev as CloseEvent).code === UPGRADE_REQUIRED_CLOSE_CODE && !this.upgradeRequired) {
+      this.onUpgradeRequired({});
+    }
     this.onDisconnect();
   }
 
@@ -358,6 +396,7 @@ export class ServerSyncManager {
     this.game.server = false;
     gameManager.stateManager.updateBlocked = true;
     this.serverVersion = '';
+    this.apiVersion = undefined;
     gameManager.stateManager.permissions = new Permissions();
     gameManager.stateManager.updatePermissions();
     gameManager.triggerUiChange(false);
@@ -378,7 +417,7 @@ export class ServerSyncManager {
       return false;
     }
     if (settingsManager.settings.logServerMessages) console.debug('WS sending ' + type);
-    ws.send(JSON.stringify({ code: this.wsCodes.get(ws), type: type, ...data }));
+    ws.send(JSON.stringify({ code: this.wsCodes.get(ws), type: type, ...data, api: API_VERSION }));
     return true;
   }
 
@@ -406,10 +445,67 @@ export class ServerSyncManager {
 
   sendPing() {
     if (settingsManager.settings.serverUrl && settingsManager.settings.serverPort && settingsManager.settings.serverCode) {
-      if (!this.send('ping')) {
+      if (!this.send('ping') && !this.upgradeRequired) {
         this.connect();
       }
     }
+  }
+
+  // connects without the player asking (window focus, app resume), not while the server refuses this client as too old
+  autoConnect() {
+    if (settingsManager.settings.serverAutoconnect && !this.upgradeRequired && this.wsState() !== WebSocket.OPEN) {
+      this.connect();
+    }
+  }
+
+  isUpgradeRequired(message: any): boolean {
+    return !!message && message.type === 'error' && message.reason === UPGRADE_REQUIRED_REASON;
+  }
+
+  // the server refused this client as too old: no ordinary error, no reconnecting until the player asks for it
+  onUpgradeRequired(message: any) {
+    const refused = !this.upgradeRequired;
+    this.upgradeRequired = {
+      apiVersion: apiVersionValue(message.apiVersion),
+      minApiVersion: apiVersionValue(message.minApiVersion),
+      serverVersion: message.serverVersion || undefined,
+      message: message.message || undefined
+    };
+    console.warn('[GHS] Server requires a newer app version', this.upgradeRequired);
+    window.document.body.classList.remove('working', 'server-sync');
+    gameManager.triggerUiChange(false);
+    if (refused) {
+      this.upgradeRequired$.next(this.upgradeRequired);
+    }
+  }
+
+  // headers for every REST request to the GHS server
+  restHeaders(): Record<string, string> {
+    return { [API_HEADER]: API_VERSION };
+  }
+
+  // reads the API versions of a REST response of the GHS server, false if the server refused this client as too old
+  async onRestResponse(response: Response): Promise<boolean> {
+    const apiVersion = apiVersionValue(response.headers.get(API_HEADER));
+    const minApiVersion = apiVersionValue(response.headers.get(API_MIN_HEADER));
+    if (apiVersion) {
+      this.apiVersion = apiVersion;
+    }
+    if (response.status === 426) {
+      let body: any = {};
+      try {
+        body = (await response.json()) || {};
+      } catch {
+        // the headers still tell
+      }
+      this.onUpgradeRequired({
+        apiVersion: apiVersion,
+        minApiVersion: minApiVersion,
+        ...body
+      });
+      return false;
+    }
+    return true;
   }
 
   wsState(): number {

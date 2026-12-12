@@ -1,5 +1,6 @@
 import { commandManager, gameManager, labelManager, settingsManager, storageManager } from 'src/app/game/businesslogic/Managers';
 import { createTestCharacter, resetTestGame } from 'src/app/game/commands/commandsTestHelpers';
+import { API_HEADER, API_MIN_HEADER, API_VERSION, UPGRADE_REQUIRED_CLOSE_CODE } from 'src/app/game/model/ApiVersion';
 import { DATA_VERSION } from 'src/app/game/model/DataVersion';
 import { Game, GameModel } from 'src/app/game/model/Game';
 import { Permissions } from 'src/app/game/model/Permissions';
@@ -187,7 +188,206 @@ describe('ServerSyncManager', () => {
       ws.open();
       ws.sent = [];
       expect(serverSyncManager.send('ping', { payload: 1 })).toBe(true);
-      expect(ws.sent).toEqual([{ code: 'code', type: 'ping', payload: 1 }]);
+      expect(ws.sent).toEqual([{ code: 'code', type: 'ping', payload: 1, api: '1.4.0' }]);
+    });
+
+    it('states the API version on every message', () => {
+      expect(API_VERSION).toBe('1.4.0');
+      settingsManager.settings.serverCode = 'code';
+      settingsManager.settings.serverSettings = true;
+      serverSyncManager.connect();
+      const ws = FakeWebSocket.instances[0];
+      ws.open();
+      gameManager.stateManager.permissions = undefined;
+      commandManager.execute('character.hp', false, 1, -1);
+      serverSyncManager.sendPing();
+      serverSyncManager.sendSettings();
+      serverSyncManager.sendPermissions('other', new Permissions());
+      // the data of a message can't replace it
+      serverSyncManager.send('ping', { api: '99.0.0' });
+
+      expect(ws.sent.map((message) => message.type)).toEqual([
+        'request-game',
+        'request-settings',
+        'game',
+        'ping',
+        'settings',
+        'permissions',
+        'ping'
+      ]);
+      expect(ws.sent.every((message) => message['api'] === '1.4.0')).toBe(true);
+    });
+
+    describe('server refusing the client as too old', () => {
+      const refusal = {
+        type: 'error',
+        reason: 'upgrade-required',
+        apiVersion: '1.5.0',
+        minApiVersion: '1.5.0',
+        message: 'This server needs API version 1.5.0 or newer',
+        serverVersion: 'v1.5.0'
+      };
+      let refused: unknown[];
+      let subscription: { unsubscribe: () => void };
+
+      function connectAndOpen(): FakeWebSocket {
+        serverSyncManager.connect();
+        const ws = FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
+        ws.open();
+        return ws;
+      }
+
+      function closeWith(ws: FakeWebSocket, code: number) {
+        ws.readyState = WebSocket.CLOSED;
+        ws.onclose?.({ target: ws, code: code });
+      }
+
+      beforeEach(() => {
+        settingsManager.settings.serverCode = 'code';
+        settingsManager.settings.serverAutoconnect = true;
+        serverSyncManager.upgradeRequired = undefined;
+        serverSyncManager.serverError = '';
+        refused = [];
+        subscription = serverSyncManager.upgradeRequired$.subscribe((value) => refused.push(value));
+      });
+
+      afterEach(() => {
+        subscription.unsubscribe();
+        serverSyncManager.upgradeRequired = undefined;
+        serverSyncManager.serverError = '';
+      });
+
+      it('marks the connection refused with the versions of the server and asks for the dialog', () => {
+        const ws = connectAndOpen();
+        ws.sent = [];
+        serverSyncManager.onMessage({ data: JSON.stringify(refusal), target: ws });
+
+        expect(serverSyncManager.upgradeRequired).toEqual({
+          apiVersion: '1.5.0',
+          minApiVersion: '1.5.0',
+          serverVersion: 'v1.5.0',
+          message: 'This server needs API version 1.5.0 or newer'
+        });
+        expect(refused.length).toBe(1);
+        // no ordinary error: nothing requested, no raw error shown
+        expect(ws.sent).toEqual([]);
+        expect(serverSyncManager.serverError).toBe('');
+        expect(ws.readyState).toBe(WebSocket.CLOSED);
+      });
+
+      it('asks for the dialog once while refused', () => {
+        const ws = connectAndOpen();
+        serverSyncManager.onMessage({ data: JSON.stringify(refusal), target: ws });
+        closeWith(ws, UPGRADE_REQUIRED_CLOSE_CODE);
+        const retry = connectAndOpen();
+        serverSyncManager.onMessage({ data: JSON.stringify(refusal), target: retry });
+        closeWith(retry, UPGRADE_REQUIRED_CLOSE_CODE);
+
+        expect(refused.length).toBe(1);
+        expect(serverSyncManager.upgradeRequired?.apiVersion).toBe('1.5.0');
+      });
+
+      it('treats the close code as refused if the message is lost', () => {
+        const ws = connectAndOpen();
+        closeWith(ws, UPGRADE_REQUIRED_CLOSE_CODE);
+
+        expect(serverSyncManager.upgradeRequired).toEqual({
+          apiVersion: undefined,
+          minApiVersion: undefined,
+          serverVersion: undefined,
+          message: undefined
+        });
+        expect(refused.length).toBe(1);
+      });
+
+      it('keeps ordinary errors and closes as they were', () => {
+        const ws = connectAndOpen();
+        ws.sent = [];
+        serverSyncManager.gameReceived = true;
+        serverSyncManager.onMessage({ data: JSON.stringify({ type: 'error', message: 'invalid revision' }), target: ws });
+        closeWith(ws, 1006);
+
+        expect(serverSyncManager.upgradeRequired).toBeUndefined();
+        expect(refused).toEqual([]);
+        expect(ws.sent.map((message) => message.type)).toEqual(['request-game']);
+        expect(serverSyncManager.serverError).toContain('invalid revision');
+      });
+
+      it('does not reconnect on focus, app resume or ping while refused', () => {
+        const ws = connectAndOpen();
+        serverSyncManager.onMessage({ data: JSON.stringify(refusal), target: ws });
+        closeWith(ws, UPGRADE_REQUIRED_CLOSE_CODE);
+
+        serverSyncManager.autoConnect();
+        serverSyncManager.sendPing();
+        expect(FakeWebSocket.instances.length).toBe(1);
+
+        // the player asks for it
+        serverSyncManager.connect();
+        expect(FakeWebSocket.instances.length).toBe(2);
+      });
+
+      it('reconnects on focus when not refused', () => {
+        const ws = connectAndOpen();
+        closeWith(ws, 1006);
+        serverSyncManager.autoConnect();
+        expect(FakeWebSocket.instances.length).toBe(2);
+      });
+
+      it('clears the refusal once the server accepts the client', () => {
+        const ws = connectAndOpen();
+        serverSyncManager.onMessage({ data: JSON.stringify(refusal), target: ws });
+        closeWith(ws, UPGRADE_REQUIRED_CLOSE_CODE);
+
+        const retry = connectAndOpen();
+        serverSyncManager.onMessage({
+          data: JSON.stringify({ type: 'ping', apiVersion: '1.4.0', serverVersion: 'v1.4.0' }),
+          target: retry
+        });
+        expect(serverSyncManager.upgradeRequired).toBeUndefined();
+        expect(serverSyncManager.apiVersion).toBe('1.4.0');
+      });
+
+      it('stores the API version of the server beside its version and clears both on disconnect', () => {
+        const ws = connectAndOpen();
+        serverSyncManager.onMessage({ data: JSON.stringify({ type: 'ping', apiVersion: '1.6.2', serverVersion: 'v1.7.0' }), target: ws });
+        expect(serverSyncManager.apiVersion).toBe('1.6.2');
+        expect(serverSyncManager.serverVersion).toBe('v1.7.0');
+
+        closeWith(ws, 1000);
+        expect(serverSyncManager.apiVersion).toBeUndefined();
+        expect(serverSyncManager.serverVersion).toBe('');
+      });
+
+      it('states the API version on REST requests', () => {
+        expect(serverSyncManager.restHeaders()).toEqual({ [API_HEADER]: '1.4.0' });
+      });
+
+      it('handles a refused REST request the same way', async () => {
+        const response = new Response(JSON.stringify(refusal), {
+          status: 426,
+          headers: { [API_HEADER]: '1.5.0', [API_MIN_HEADER]: '1.5.0' }
+        });
+        expect(await serverSyncManager.onRestResponse(response)).toBe(false);
+        expect(serverSyncManager.upgradeRequired?.minApiVersion).toBe('1.5.0');
+        expect(serverSyncManager.upgradeRequired?.serverVersion).toBe('v1.5.0');
+        expect(refused.length).toBe(1);
+      });
+
+      it('takes the versions of a refused REST request from the headers without a body', async () => {
+        const response = new Response('', { status: 426, headers: { [API_HEADER]: '1.6.0', [API_MIN_HEADER]: '1.5.0' } });
+        expect(await serverSyncManager.onRestResponse(response)).toBe(false);
+        expect(serverSyncManager.upgradeRequired?.apiVersion).toBe('1.6.0');
+        expect(serverSyncManager.upgradeRequired?.minApiVersion).toBe('1.5.0');
+      });
+
+      it('accepts other REST responses and reads the API version', async () => {
+        const response = new Response('', { status: 200, headers: { [API_HEADER]: '1.4.0', [API_MIN_HEADER]: '1.4.0' } });
+        expect(await serverSyncManager.onRestResponse(response)).toBe(true);
+        expect(serverSyncManager.upgradeRequired).toBeUndefined();
+        expect(serverSyncManager.apiVersion).toBe('1.4.0');
+        expect(refused).toEqual([]);
+      });
     });
 
     it('sends settings of restricted codes only with the settings permission', () => {

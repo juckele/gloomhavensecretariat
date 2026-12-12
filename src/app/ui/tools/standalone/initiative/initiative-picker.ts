@@ -113,10 +113,12 @@ export class InitiativePickerComponent {
           headers: {
             'Content-Type': 'application/json',
             Accept: 'application/json',
-            Authorization: serverCode
+            Authorization: serverCode,
+            ...gameManager.serverSyncManager.restHeaders()
           }
         });
 
+        await gameManager.serverSyncManager.onRestResponse(response);
         this.statusCode = response.status;
       }
 
