@@ -107,11 +107,13 @@ export class MainMenuComponent implements OnInit {
     const redos = gameManager.stateManager.redos;
     if (undos.length > 0) {
       this.undoInfo = gameManager.historyManager.undoInfo(undos.length - 1, gameManager.game.state === GameState.draw);
-      this.undoOffset =
-        gameManager.game.revision -
-        (gameManager.game.revisionOffset || 0) -
-        (undos[undos.length - 1].revision - (undos[undos.length - 1].revisionOffset || 0)) -
-        1;
+      // a merging server keys the log by its revisions, skipped game states leave no gap to warn of
+      this.undoOffset = gameManager.historyManager.mur()
+        ? 0
+        : gameManager.game.revision -
+          (gameManager.game.revisionOffset || 0) -
+          (undos[undos.length - 1].revision - (undos[undos.length - 1].revisionOffset || 0)) -
+          1;
     } else {
       this.undoInfo = [];
       this.undoOffset = 0;

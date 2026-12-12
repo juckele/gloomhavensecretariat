@@ -292,7 +292,9 @@ describe('ServerSyncManager', () => {
         gameManager.stateManager.undos = [game(3), game(4)];
         receive({ type: 'game-undo', payload: game(4), ack: 0, revision: 4, undoinfo: ['other'] });
         expect(fromModel).not.toHaveBeenCalled();
-        expect(gameManager.historyManager.addServerLog).toHaveBeenCalledWith('undo', expect.anything(), expect.anything());
+        // keyed by its server revision, it joins the step of the next game state applied
+        const entry = (gameManager.historyManager.addLog as any).mock.calls[0][0];
+        expect(entry).toMatchObject({ type: 'undo', info: ['serverSync', 'other'], server: true, mur: true, revision: 4, skipped: true });
         expect(gameManager.stateManager.undos.map((model) => model.revision)).toEqual([3, 4]);
         expect(gameManager.stateManager.redos).toEqual([]);
       });

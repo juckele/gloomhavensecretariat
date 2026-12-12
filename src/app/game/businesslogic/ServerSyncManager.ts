@@ -4,7 +4,7 @@ import { changeLabel, LabelText, rejectionNotice } from 'src/app/game/businesslo
 import { DroppedUpdate, SEQ_TYPES, SyncState, UpdateMeta } from 'src/app/game/businesslogic/SyncState';
 import { isCurrentData } from 'src/app/game/model/DataVersion';
 import { Game, GameModel } from 'src/app/game/model/Game';
-import { effectiveRevision } from 'src/app/game/model/LogEntry';
+import { effectiveRevision, LogEntry } from 'src/app/game/model/LogEntry';
 import { Permissions } from 'src/app/game/model/Permissions';
 import { localSettings, Settings } from 'src/app/game/model/Settings';
 
@@ -25,6 +25,8 @@ export class ServerSyncManager {
   sync: SyncState = new SyncState();
   // a remote command (REST API) is running, its update isn't the player's own
   remoteCommand: boolean = false;
+  // when the current connection's reply said the server merges: it may have restarted and lost its history before
+  murSince: number = 0;
   /** the notices for rejected changes of this player, newest last */
   readonly notices = signal<RejectionNotice[]>([]);
   private noticeId: number = 0;
@@ -57,6 +59,14 @@ export class ServerSyncManager {
     }
     path = protocol + url + ':' + (port + '') + path;
     return path;
+  }
+
+  /**
+   * Whether the log and undo are keyed by server revision: the last connection's reply to `request-game` said the
+   * server merges (docs/multi-user-resilience.md, "Log view and undo"). Otherwise everything works as before.
+   */
+  mur(): boolean {
+    return this.configured() && this.sync.lastMur === true;
   }
 
   configured(): boolean {
@@ -159,7 +169,15 @@ export class ServerSyncManager {
       if (message.type === 'rejected') {
         this.onRejected(message);
       }
+      // own updates this message acknowledges: their log entries get their server revision, and the game state that
+      // acknowledges them carries them, it isn't another client's change
+      const acked = this.mur() ? this.sync.acknowledging(message.ack) : [];
       this.sync.acknowledge(message.ack);
+      const echo = acked.length > 0 && isEcho(message, acked[acked.length - 1].info);
+      if (acked.length) {
+        // only the echo names the revision the server stored the update as
+        gameManager.historyManager.renumber(acked, echo ? message : { type: message.type, ack: message.ack });
+      }
       switch (message.type) {
         case 'rejected':
           this.serverError = '';
@@ -169,17 +187,28 @@ export class ServerSyncManager {
           const reply = this.sync.awaitingGame;
           if (reply) {
             this.sync.answered(message);
+            if (this.sync.mur) {
+              this.murSince = Date.now();
+            }
           }
-          this.onGameMessage(message);
+          this.onGameMessage(message, echo);
           if (reply) {
             this.resend();
           }
           break;
         case 'game-undo':
-          this.onGameHistoryMessage(message, true);
+          if (this.mur()) {
+            this.onGameMessage(message, echo, 'undo');
+          } else {
+            this.onGameHistoryMessage(message, true);
+          }
           break;
         case 'game-redo':
-          this.onGameHistoryMessage(message, false);
+          if (this.mur()) {
+            this.onGameMessage(message, echo, 'redo');
+          } else {
+            this.onGameHistoryMessage(message, false);
+          }
           break;
         case 'game-update':
           const gameUpdate: GameModel = message.payload as GameModel;
@@ -251,11 +280,18 @@ export class ServerSyncManager {
   }
 
   // with a merging server, a game state that doesn't account for all own updates is only logged, a later one covers them
-  private skipBehind(message: any, type: 'update' | 'undo' | 'redo'): boolean {
+  private skipBehind(message: any, type: 'update' | 'undo' | 'redo', echo: boolean = false): boolean {
     if (!this.sync.behind(message.ack)) {
       return false;
     }
-    if (type !== 'update') {
+    if (echo) {
+      // an own update echoed back, logged when it was made
+    } else if (this.mur()) {
+      const info = serverInfo(message.undoinfo);
+      if (type !== 'update' || info) {
+        gameManager.historyManager.addSkipped(type, info || ['serverSync'], (message.payload && message.payload.revision) || 0);
+      }
+    } else if (type !== 'update') {
       gameManager.historyManager.addServerLog(type, message.payload as GameModel, message);
     } else if (Array.isArray(message.undoinfo) && message.undoinfo.length) {
       const undoinfo: string[] = message.undoinfo.map((value: any) => '' + value);
@@ -267,10 +303,15 @@ export class ServerSyncManager {
     return true;
   }
 
-  onGameMessage(message: any) {
-    if (this.skipBehind(message, 'update')) {
+  /**
+   * A game state from the server. `echo`: it acknowledges own updates, which it carries, logged when they were made.
+   * With a merging server, `type` says whether it is another client's undo or redo, which is applied as a change.
+   */
+  onGameMessage(message: any, echo: boolean = false, type: 'update' | 'undo' | 'redo' = 'update') {
+    if (this.skipBehind(message, type, echo)) {
       return;
     }
+    const mur = this.mur();
     this.syncStart();
     const gameModel: GameModel = message.payload as GameModel;
     const previous = this.game.toModel();
@@ -288,7 +329,7 @@ export class ServerSyncManager {
       if (rejection.checkpoint) {
         gameManager.stateManager.restoreStacks(rejection.checkpoint);
       }
-    } else if (this.game.revision > gameModel.revision) {
+    } else if (!mur && this.game.revision > gameModel.revision) {
       gameManager.stateManager.before();
       storageManager.addBackup(this.game.toModel());
       console.warn('An older revision was loaded from server, created a backup of previous state.');
@@ -296,7 +337,13 @@ export class ServerSyncManager {
       gameManager.stateManager.before('serverSyncEmpty');
     }
     const undoinfo = message.undoinfo;
-    if (undoinfo) {
+    if (mur) {
+      // keyed by its server revision, an own update's echo isn't logged again
+      const info = serverInfo(undoinfo);
+      if (!echo && (type !== 'update' || info) && gameModel.revision > this.game.revision) {
+        gameManager.stateManager.beforeRemote(gameModel.revision, type, info || ['serverSync']);
+      }
+    } else if (undoinfo) {
       if (undoinfo.length > 0 && undoinfo[0] === 'serverSync') {
         gameManager.stateManager.before('serverSync', ...undoinfo.slice(1));
       } else if (effectiveRevision(this.game) < effectiveRevision(gameModel)) {
@@ -306,6 +353,11 @@ export class ServerSyncManager {
 
     this.game.fromModel(gameModel, true);
     this.sync.applied(gameModel.revision, base);
+    if (mur) {
+      // the changes of skipped game states it covers join the newest undo step
+      const undos = gameManager.stateManager.undos;
+      gameManager.historyManager.attachSkipped(undos.length ? gameManager.historyManager.history().undo[undos.length - 1] : undefined);
+    }
     gameManager.lockoutManager.lockChanges(previous, this.game.toModel());
     gameManager.stateManager.saveLocal();
     gameManager.triggerUiChange(true);
@@ -542,6 +594,10 @@ export class ServerSyncManager {
     }
     this.sync.use(this.syncTarget());
     const message = this.sync.numberUpdate(open, (fields) => this.message(type, { ...data, ...fields }), type, meta);
+    if (message && meta.entry && this.mur()) {
+      // keyed by its seq until the server acknowledges it
+      gameManager.historyManager.numbered(meta.entry as LogEntry, this.sync.seq);
+    }
     if (!open || !message) {
       return false;
     }
@@ -597,4 +653,26 @@ export class ServerSyncManager {
       return -99;
     }
   }
+}
+
+/** another client's label (`undoinfo`) as the log keeps it, after `serverSync`, undefined without one */
+function serverInfo(undoinfo: unknown): string[] | undefined {
+  if (!Array.isArray(undoinfo) || !undoinfo.length) {
+    return undefined;
+  }
+  const info = undoinfo.map((value) => '' + value);
+  return info[0] === 'serverSync' ? info : ['serverSync', ...info];
+}
+
+/**
+ * Whether a message that acknowledges an own update is that update echoed back: a merging server sends it to its sender
+ * with the update's own label, an undo or redo by revision with `reverted`, and a reply that only acknowledges
+ * without a label. Another client's change that acknowledges it too came from a server that doesn't echo.
+ */
+function isEcho(message: any, info: string[] | undefined): boolean {
+  if (message.reverted !== undefined || !Array.isArray(message.undoinfo)) {
+    return true;
+  }
+  const undoinfo = message.undoinfo.map((value: unknown) => '' + value);
+  return !!info && undoinfo.length === info.length && undoinfo.every((value: string, index: number) => value === info[index]);
 }

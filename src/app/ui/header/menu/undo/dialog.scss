@@ -131,6 +131,11 @@
           }
         }
 
+        // an own change the server hasn't acknowledged yet, numbered once it has
+        &.pending .revision {
+          color: var(--ghs-color-gray);
+        }
+
         // keep the metadata tooltip working, selection is guarded in the component
         &.disabled {
           pointer-events: auto;

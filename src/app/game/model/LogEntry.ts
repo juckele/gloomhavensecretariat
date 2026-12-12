@@ -9,6 +9,13 @@ export type LogEntryType = 'update' | 'undo' | 'redo' | 'automatic' | 'rejected'
  * - `automatic`: a change done automatically in background (e.g. auto. clock out). It has no undo snapshot, keeps the redo history and does not change the effective revision.
  * - `rejected`: a change of this client that a merging server rejected (docs/multi-user-resilience.md). The change's own entry turns into it,
  *   keeping its `info`, revision and time, with the type it had in `rejectedType`. It has no undo snapshot and can't be undone.
+ *
+ * With a merging server (`mur`, docs/multi-user-resilience.md, "Log view and undo") entries are keyed by server revision instead, so every
+ * device numbers a change the same: `revision` is the server revision of the change, the game state after it. An own change is `pending`
+ * until the server's `ack` names its revision, keyed by its `seq` meanwhile, with the revision it would get without other changes. An undo
+ * snapshot is linked by `snapshot`, its revision, to the entry of the change made from it; changes from game states that were skipped
+ * (`skipped`) join the step of the next game state applied, as its undo snapshot covers them too: their `step` is the `id` of that step's entry. An undo or redo is a change
+ * of its own, it names the revisions it `reverts`; an own undo is linked to the redo snapshot it pushed by `redoSnapshot`.
  */
 export class LogEntry {
   type: LogEntryType;
@@ -27,6 +34,16 @@ export class LogEntry {
   reason?: string;
   groups?: string[];
   rejectedType?: LogEntryType;
+  // keyed by server revision (with a merging server), see above
+  mur?: boolean;
+  seq?: number;
+  pending?: boolean;
+  snapshot?: number;
+  skipped?: boolean;
+  id?: string;
+  step?: string;
+  redoSnapshot?: number;
+  reverts?: number[];
 
   constructor(
     type: LogEntryType,

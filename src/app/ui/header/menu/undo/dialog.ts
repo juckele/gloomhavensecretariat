@@ -3,6 +3,7 @@ import { formatDate, NgClass, SlicePipe } from '@angular/common';
 import { Component, inject, OnInit } from '@angular/core';
 import { GameManager } from 'src/app/game/businesslogic/GameManager';
 import { GhsManager } from 'src/app/game/businesslogic/GhsManager';
+import { HistoryInfo } from 'src/app/game/businesslogic/HistoryManager';
 import { gameManager, labelManager, settingsManager } from 'src/app/game/businesslogic/Managers';
 import { SettingsManager } from 'src/app/game/businesslogic/SettingsManager';
 import { LabelText, rejectedEntryLabel } from 'src/app/game/businesslogic/SyncLabels';
@@ -17,6 +18,10 @@ export type LogRow = {
   current: boolean;
   // undo/redo rows: revision of the snapshot, log rows: revision the change was applied on
   revision: number;
+  // the number the row shows: with a merging server the change's server revision, the same on every device
+  number: string;
+  // an own change the server hasn't acknowledged yet
+  pending?: boolean;
   // log entry describing the change, missing for snapshots without log entry
   entry: LogEntry | undefined;
   // linked undo/redo snapshot, undo restores the state before the change, redo the state after it
@@ -67,12 +72,21 @@ export class UndoDialogComponent implements OnInit {
     const stateManager = gameManager.stateManager;
     const history = gameManager.historyManager.history();
     const currentRevision = effectiveRevision(gameManager.game);
+    const mur = gameManager.historyManager.mur();
+    // a merging server keys the log by its revisions, skipped game states leave no gap to warn of
     this.undoOffset =
-      stateManager.undos.length > 0 ? currentRevision - effectiveRevision(stateManager.undos[stateManager.undos.length - 1]) - 1 : 0;
+      !mur && stateManager.undos.length > 0
+        ? currentRevision - effectiveRevision(stateManager.undos[stateManager.undos.length - 1]) - 1
+        : 0;
     const party = gameManager.game.party ? gameManager.game.party.id : undefined;
     this.multipleParties =
       gameManager.game.parties.length > 1 ||
       gameManager.historyManager.log.some((entry) => entry.party !== undefined && entry.party !== party);
+
+    if (mur) {
+      this.murUpdate(history, party);
+      return;
+    }
 
     const rows: LogRow[] = [];
 
@@ -83,7 +97,15 @@ export class UndoDialogComponent implements OnInit {
       );
     }
 
-    rows.push({ current: true, revision: currentRevision, entry: undefined, link: undefined, info: [], tooltip: '' });
+    rows.push({
+      current: true,
+      revision: currentRevision,
+      number: '' + (currentRevision + 1),
+      entry: undefined,
+      link: undefined,
+      info: [],
+      tooltip: ''
+    });
 
     // rejected changes have no snapshot, they go between the undo rows by their place in the log, newest first
     const log = gameManager.historyManager.log;
@@ -134,10 +156,82 @@ export class UndoDialogComponent implements OnInit {
     this.rows = rows.slice(0, limit);
   }
 
+  /**
+   * The rows with a merging server (docs/multi-user-resilience.md, "Log view and undo"), numbered by server revision:
+   * the redo stack above the current state, then every change of the log, newest first, with the undo snapshots
+   * among them by their entries. Changes from skipped game states have no snapshot of their own but are listed, and
+   * so are own undos and redos, which are changes too.
+   */
+  private murUpdate(history: HistoryInfo, party: number | undefined) {
+    const stateManager = gameManager.stateManager;
+    const historyManager = gameManager.historyManager;
+    const log = historyManager.log;
+    const rows: LogRow[] = [];
+
+    for (let i = stateManager.redos.length - 1; i >= 0; i--) {
+      // the change the redo re-applies
+      const undo = history.redo[i];
+      const shown = historyManager.redoShown(undo);
+      const row = this.row(shown, { type: 'redo', index: i }, stateManager.redos[stateManager.redos.length - 1 - i].revision || 0);
+      row.number =
+        shown && shown !== undo ? this.number(shown) : undo && undo.reverts && undo.reverts.length ? '' + Math.max(...undo.reverts) : '';
+      rows.push(row);
+    }
+
+    rows.push({ current: true, revision: gameManager.game.revision, number: '', entry: undefined, link: undefined, info: [], tooltip: '' });
+
+    const shown = (entry: LogEntry) => this.allParties || entry.party === undefined || entry.party === party;
+    const listed = (entry: LogEntry) => {
+      const link = history.links.get(entry);
+      if (!shown(entry) || (link && link.type === 'undo')) {
+        return false;
+      } else if (entry.type === 'rejected') {
+        return true;
+      }
+      const change = entry.type === 'update' || (entry.mur && (entry.type === 'undo' || entry.type === 'redo'));
+      return change && entry.info.length > 0 && !history.undone.has(entry);
+    };
+    let next = log.length - 1;
+    const listAbove = (index: number) => {
+      for (; next > index; next--) {
+        if (listed(log[next])) {
+          rows.push(this.row(log[next], undefined, log[next].revision));
+        }
+      }
+    };
+
+    for (let i = stateManager.undos.length - 1; i >= 0; i--) {
+      const entry = history.undo[i];
+      if (entry) {
+        const index = log.indexOf(entry);
+        listAbove(index);
+        next = Math.min(next, index - 1);
+      }
+      rows.push(this.row(entry, { type: 'undo', index: i }, stateManager.undos[i].revision || 0));
+    }
+    listAbove(-1);
+
+    const limit = Math.max(this.limit, stateManager.redos.length + 1);
+    this.more = rows.length > limit;
+    this.rows = rows.slice(0, limit);
+  }
+
+  // the number a row shows: with a merging server the server revision, nothing while it isn't known
+  private number(entry: LogEntry | undefined, revision: number = 0): string {
+    if (!entry) {
+      return gameManager.historyManager.mur() ? '' : '' + (revision + 1);
+    } else if (entry.mur) {
+      return entry.pending ? '…' : entry.type === 'rejected' ? '' : '' + entry.revision;
+    }
+    return entry.type === 'rejected' && gameManager.historyManager.mur() ? '' : '' + (revision + 1);
+  }
+
   private row(entry: LogEntry | undefined, link: { type: 'undo' | 'redo'; index: number } | undefined, revision: number): LogRow {
     return {
       current: false,
       revision,
+      number: this.number(entry, revision),
+      pending: !!entry && !!entry.mur && !!entry.pending,
       entry,
       link,
       info: gameManager.historyManager.displayInfo(entry),
@@ -158,6 +252,9 @@ export class UndoDialogComponent implements OnInit {
     }
     if (entry.server) {
       lines.push(labelManager.getLabel('state.log.server'));
+    }
+    if (entry.mur && entry.pending) {
+      lines.push(labelManager.getLabel('state.log.pending'));
     }
     return lines.join('<br>');
   }

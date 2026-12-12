@@ -226,6 +226,16 @@ export class SyncState {
     return this.queueing(true) ? JSON.stringify(game) : undefined;
   }
 
+  /** the kept updates `ack` acknowledges, in order, before `acknowledge()` drops them */
+  acknowledging(ack: unknown): { seq: number; type: string; info?: string[]; entry?: unknown }[] {
+    if (typeof ack !== 'number') {
+      return [];
+    }
+    return this.unacknowledged
+      .filter((update) => update.seq <= ack)
+      .map((update) => ({ seq: update.seq, type: update.type, info: update.meta.info, entry: update.meta.entry }));
+  }
+
   /** the server has handled every update up to `ack` */
   acknowledge(ack: unknown) {
     if (typeof ack !== 'number') {

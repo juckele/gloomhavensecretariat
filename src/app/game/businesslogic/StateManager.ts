@@ -1,4 +1,5 @@
 import { gameManager, settingsManager, storageManager } from 'src/app/game/businesslogic/Managers';
+import { revertFields, revertInfo, revertsOf } from 'src/app/game/businesslogic/SyncLog';
 import { UpdateMeta } from 'src/app/game/businesslogic/SyncState';
 import { Character } from 'src/app/game/model/Character';
 import { sameIdentifier } from 'src/app/game/model/data/Identifier';
@@ -243,19 +244,42 @@ export class StateManager {
   }
 
   /**
+   * Another client's change from a merging server, about to be applied: an undo snapshot and its log entry, keyed by
+   * the change's server revision.
+   */
+  beforeRemote(revision: number, type: 'update' | 'undo' | 'redo', info: string[]) {
+    window.document.body.classList.add('working');
+    this.checkpoint = undefined;
+    this.addToUndo(info, { revision, type });
+    gameManager.randomManager.beginChange();
+  }
+
+  // the log and undo are keyed by server revision: the server merges
+  private mur(): boolean {
+    return gameManager.serverSyncManager.mur();
+  }
+
+  /**
    * Start an automatic change done in background (e.g. auto. clock out), must be finished with `afterAutomatic()`.
    * No undo snapshot is created, so the redo history is kept. The change only gets logged.
    */
   beforeAutomatic(...info: (string | number | boolean)[]) {
     window.document.body.classList.add('working');
     this.checkpoint = this.stacks();
-    gameManager.historyManager.addLog(gameManager.historyManager.createLog('automatic', (info && info.map((value) => '' + value)) || []));
+    const entry = gameManager.historyManager.createLog('automatic', (info && info.map((value) => '' + value)) || []);
+    if (this.mur()) {
+      gameManager.historyManager.keyEntry(entry, { revision: this.game.revision + 1, pending: true });
+    }
+    gameManager.historyManager.addLog(entry);
     gameManager.randomManager.beginChange();
   }
 
   /** finish an automatic change: persist and sync it, without changing the effective revision (undo/redo position) */
   async afterAutomatic(timeout: number = 1) {
-    this.game.revisionOffset += 1;
+    // a merging server keys the log by its revisions, the offset isn't used
+    if (!this.mur()) {
+      this.game.revisionOffset += 1;
+    }
     // after() sends the update before its first await
     this.automaticChange = true;
     let after: Promise<void>;
@@ -274,7 +298,9 @@ export class StateManager {
     revisionChange: number = 1,
     type: string = 'game',
     revision: number = 0,
-    undolength: number = 1
+    undolength: number = 1,
+    // an undo or redo with a merging server: its label, its log entry and the fields naming what it reverts
+    sync: { undoinfo: string[]; entry: LogEntry; fields?: Record<string, unknown> } | undefined = undefined
   ) {
     gameManager.randomManager.endChange();
     this.undoRevert = undefined;
@@ -285,8 +311,9 @@ export class StateManager {
     // offline, an update may still be kept to be sent after a reconnect
     if (gameManager.serverSyncManager.takesUpdate(type)) {
       const lastEntry: LogEntry | undefined = gameManager.historyManager.log[gameManager.historyManager.log.length - 1];
-      let undoInfo: string[] | undefined;
+      let undoInfo: string[] | undefined = sync && sync.undoinfo;
       if (
+        !sync &&
         lastEntry &&
         ((type === 'game' && lastEntry.type === 'update') ||
           (type === 'game-undo' && lastEntry.type === 'undo') ||
@@ -299,7 +326,7 @@ export class StateManager {
       const meta: UpdateMeta = {
         origin: this.automaticChange ? 'automatic' : gameManager.serverSyncManager.remoteCommand ? 'remote' : 'player',
         info: undoInfo || (automatic ? lastEntry.info : undefined),
-        entry: undoInfo || automatic ? lastEntry : undefined,
+        entry: sync ? sync.entry : undoInfo || automatic ? lastEntry : undefined,
         checkpoint: this.checkpoint
       };
 
@@ -310,7 +337,8 @@ export class StateManager {
             payload: this.game.toModel(),
             undoinfo: undoInfo,
             revision: revision,
-            undolength: undolength
+            undolength: undolength,
+            ...(sync && sync.fields)
           },
           meta
         )
@@ -428,7 +456,7 @@ export class StateManager {
     this.saveStorage();
   }
 
-  addToUndo(info: string[]) {
+  addToUndo(info: string[], remote: { revision: number; type: 'update' | 'undo' | 'redo' } | undefined = undefined) {
     this.undos.push(this.game.toModel());
     const maxUndos = storageManager.db ? settingsManager.settings.maxUndo : Math.min(settingsManager.settings.maxUndo, 50);
     const trimmed = this.undos.length > maxUndos ? this.undos.splice(0, this.undos.length - maxUndos) : [];
@@ -441,7 +469,18 @@ export class StateManager {
     this.redos = [];
 
     // the snapshot has the effective revision of the current game, which links the entry to it
-    gameManager.historyManager.addLog(gameManager.historyManager.createLog('update', info, info.length > 0 && info[0] === 'serverSync'));
+    const server = !!remote || (info.length > 0 && info[0] === 'serverSync');
+    const entry = gameManager.historyManager.createLog(remote ? remote.type : 'update', info, server);
+    if (this.mur()) {
+      // keyed by server revision, linked to the snapshot by its revision; an own change by its seq until acknowledged
+      gameManager.historyManager.keyEntry(
+        entry,
+        remote
+          ? { revision: remote.revision, snapshot: this.game.revision, reverts: revertsOf(info) }
+          : { revision: this.game.revision + 1, snapshot: this.game.revision, pending: !server || undefined }
+      );
+    }
+    gameManager.historyManager.addLog(entry);
 
     this.saveStorage();
   }
@@ -481,7 +520,9 @@ export class StateManager {
   }
 
   fixedUndo(undolength: number, sync: boolean = true) {
-    if (undolength > 0 && undolength <= this.undos.length && !this.missingEditions.length) {
+    if (undolength > 0 && undolength <= this.undos.length && !this.missingEditions.length && sync && this.mur()) {
+      this.murUndo(undolength);
+    } else if (undolength > 0 && undolength <= this.undos.length && !this.missingEditions.length) {
       window.document.body.classList.add('working');
       this.checkpoint = this.stacks();
       const entry = gameManager.historyManager.history().undo[this.undos.length - 1];
@@ -526,7 +567,9 @@ export class StateManager {
   }
 
   fixedRedo(redolength: number, sync: boolean = true) {
-    if (redolength > 0 && redolength <= this.redos.length && !this.missingEditions.length) {
+    if (redolength > 0 && redolength <= this.redos.length && !this.missingEditions.length && sync && this.mur()) {
+      this.murRedo(redolength);
+    } else if (redolength > 0 && redolength <= this.redos.length && !this.missingEditions.length) {
       window.document.body.classList.add('working');
       this.checkpoint = this.stacks();
       const entry = gameManager.historyManager.history().redo[redolength - 1];
@@ -560,6 +603,75 @@ export class StateManager {
       }
       this.lastAction = 'redo';
     }
+  }
+
+  /**
+   * Undo with a merging server (docs/multi-user-resilience.md, "Undo and redo name a revision"): restores the snapshot
+   * `steps` back as before, and names the server revisions of the steps it undoes (`revert`), all in one update, so
+   * the server reverts only those and keeps later changes that don't collide. Several steps leave one redo snapshot.
+   * Offline, or for a change the server hasn't acknowledged yet, the restored snapshot goes as a new change instead.
+   */
+  private murUndo(steps: number) {
+    window.document.body.classList.add('working');
+    this.checkpoint = this.stacks();
+    const index = this.undos.length - steps;
+    const current = this.game.toModel();
+    const revertSteps = gameManager.historyManager.revertSteps(index, current);
+    const revisions = revertSteps && [...new Set(revertSteps.flatMap((step) => step.revisions))].sort((a, b) => b - a);
+    const info = revertInfo('undo', revisions);
+    const entry = gameManager.historyManager.keyEntry(gameManager.historyManager.createLog('undo', info, false, undefined, steps), {
+      revision: this.game.revision + 1,
+      pending: true,
+      reverts: revisions || [],
+      redoSnapshot: current.revision
+    });
+    gameManager.historyManager.addLog(entry);
+    this.redos.push(current);
+    this.restore(this.undos.splice(index)[0]);
+    this.saveStorage();
+    const byRevision = !!revertSteps && gameManager.serverSyncManager.connected();
+    this.after(1, false, 1, byRevision ? 'game-undo' : 'game', 0, steps, {
+      undoinfo: info,
+      entry,
+      fields: byRevision ? revertFields(revertSteps) : undefined
+    });
+    this.lastAction = 'undo';
+  }
+
+  /** redo with a merging server: names the own undos it reverts, or offline goes as a new change, see `murUndo()` */
+  private murRedo(steps: number) {
+    window.document.body.classList.add('working');
+    this.checkpoint = this.stacks();
+    const current = this.game.toModel();
+    const redoSteps = gameManager.historyManager.redoSteps(steps, current);
+    const revisions = redoSteps && redoSteps.flatMap((step) => step.revisions).sort((a, b) => b - a);
+    const info = revertInfo('redo', revisions);
+    const entry = gameManager.historyManager.keyEntry(gameManager.historyManager.createLog('redo', info, false, undefined, steps), {
+      revision: this.game.revision + 1,
+      pending: true,
+      reverts: revisions || [],
+      snapshot: current.revision
+    });
+    gameManager.historyManager.addLog(entry);
+    this.undos.push(current);
+    this.restore(this.redos.splice(this.redos.length - steps)[0]);
+    this.saveStorage();
+    const byRevision = !!redoSteps && gameManager.serverSyncManager.connected();
+    this.after(1, false, 1, byRevision ? 'game-redo' : 'game', 0, steps, {
+      undoinfo: info,
+      entry,
+      fields: byRevision ? revertFields(redoSteps) : undefined
+    });
+    this.lastAction = 'redo';
+  }
+
+  // a snapshot restored, keeping the revision (the offset too: a merging server doesn't use it)
+  private restore(model: GameModel) {
+    const revision = this.game.revision;
+    const revisionOffset = this.game.revisionOffset;
+    this.game.fromModel(model);
+    this.game.revision = revision;
+    this.game.revisionOffset = revisionOffset;
   }
 
   clearUndos() {

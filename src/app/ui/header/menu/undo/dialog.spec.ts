@@ -211,4 +211,67 @@ describe('UndoDialogComponent', () => {
     component.select(row);
     expect(component.undoConfirm).toBe('');
   });
+
+  describe('with a merging server', () => {
+    // a game state at a revision, as an undo snapshot
+    function snapshot(revision: number): any {
+      return { ...gameManager.game.toModel(), revision };
+    }
+
+    function entry(revision: number, label: string, fields: Partial<LogEntry> = {}): LogEntry {
+      return Object.assign(new LogEntry('update', revision, [label]), { mur: true }, fields);
+    }
+
+    function numbered(): string[] {
+      stateManager.updatePermissions();
+      const component = createComponent();
+      component.update();
+      return component.rows.map((row) => (row.current ? 'current' : row.number + ' ' + describeRow(row)));
+    }
+
+    beforeEach(() => {
+      vi.spyOn(gameManager.serverSyncManager, 'mur').mockReturnValue(true);
+    });
+
+    it('numbers the rows by server revision and lists changes from skipped game states among the undo rows', () => {
+      const a = entry(6, 'a', { snapshot: 5, server: true });
+      const b = entry(7, 'b', { server: true, step: 'c' });
+      const c = entry(8, 'c', { snapshot: 6, id: 'c' });
+      gameManager.historyManager.log = [a, b, c];
+      stateManager.undos = [snapshot(5), snapshot(6)];
+      gameManager.game.revision = 8;
+      expect(numbered()).toEqual(['current', '8 c:undo', '7 b:-', '6 a:undo']);
+    });
+
+    it("shows an own change the server hasn't acknowledged as pending, without a number", () => {
+      gameManager.historyManager.log = [entry(6, 'a', { snapshot: 5, pending: true, seq: 1 })];
+      stateManager.undos = [snapshot(5)];
+      gameManager.game.revision = 6;
+      stateManager.updatePermissions();
+      const component = createComponent();
+      component.update();
+      expect(component.rows[1]).toMatchObject({ number: '…', pending: true });
+      expect(component.undoOffset).toBe(0);
+    });
+
+    it('lists an own undo as a change, and its redo row as the change it re-applies', () => {
+      const a = entry(6, 'a', { snapshot: 5 });
+      const undo = Object.assign(new LogEntry('undo', 7, ['undo', '6']), { mur: true, reverts: [6], redoSnapshot: 6 });
+      gameManager.historyManager.log = [a, undo];
+      stateManager.redos = [snapshot(6)];
+      gameManager.game.revision = 7;
+      expect(numbered()).toEqual(['6 a:redo', 'current', '7 undo:-']);
+    });
+
+    it('warns of no missing states however far the revision moved', () => {
+      gameManager.historyManager.log = [entry(9, 'a', { snapshot: 5, server: true })];
+      stateManager.undos = [snapshot(5)];
+      gameManager.game.revision = 9;
+      stateManager.updatePermissions();
+      const component = createComponent();
+      component.update();
+      expect(component.undoOffset).toBe(0);
+      expect(component.disabled(component.rows[1])).toBe(false);
+    });
+  });
 });

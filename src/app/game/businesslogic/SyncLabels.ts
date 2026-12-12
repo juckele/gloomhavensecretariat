@@ -1,4 +1,5 @@
 import { gameManager, labelManager } from 'src/app/game/businesslogic/Managers';
+import { isRevertInfo, revertDisplayInfo } from 'src/app/game/businesslogic/SyncLog';
 import { Character } from 'src/app/game/model/Character';
 import { Entity } from 'src/app/game/model/Entity';
 import { Figure } from 'src/app/game/model/Figure';
@@ -146,7 +147,7 @@ export function groupsLabel(groups: string[]): string {
  * is the log entry's type or the update's message type: an undo or redo is named as one.
  */
 export function changeLabel(info: string[] | undefined, type: string = 'update'): string {
-  const own = info && info[0] === 'serverSync' ? info.slice(1) : info || [];
+  const own = revertDisplayInfo(info && info[0] === 'serverSync' ? info.slice(1) : info || []);
   const label = own.length
     ? labelManager.getLabel(
         'state.info.' + own[0],
@@ -155,7 +156,10 @@ export function changeLabel(info: string[] | undefined, type: string = 'update')
         true
       )
     : labelManager.getLabel('state.log.unknown');
-  if (type === 'undo' || type === 'game-undo') {
+  if (isRevertInfo(own)) {
+    // an undo or redo by revision names itself: "Undo #42"
+    return label;
+  } else if (type === 'undo' || type === 'game-undo') {
     return labelManager.getLabel('state.undo') + ': ' + label;
   } else if (type === 'redo' || type === 'game-redo') {
     return labelManager.getLabel('state.redo') + ': ' + label;
