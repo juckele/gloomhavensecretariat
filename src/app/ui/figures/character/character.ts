@@ -211,6 +211,11 @@ export class CharacterComponent implements OnInit {
   }
 
   /** another player just changed this character's experience */
+  /** another player just changed this character's health */
+  healthChanged(): boolean {
+    return gameManager.lockoutManager.valueLocked(this.character, this.character, 'health');
+  }
+
   experienceLocked(): boolean {
     return gameManager.lockoutManager.valueLocked(this.character, this.character, 'experience');
   }

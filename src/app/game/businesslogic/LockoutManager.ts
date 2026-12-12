@@ -197,6 +197,7 @@ export class LockoutManager {
       return;
     }
     const until = Date.now() + period;
+    document.documentElement.style.setProperty('--ghs-lockout', period + 'ms');
     keys.forEach((key) => this.until.set(key, Math.max(until, this.until.get(key) || 0)));
     this.changed.update((value) => value + 1);
     this.schedule();

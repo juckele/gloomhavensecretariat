@@ -128,6 +128,11 @@ export class StandeeComponent implements OnInit {
     return this.entity instanceof MonsterEntity ? this.entity.type : this.entity instanceof Summon ? this.entity.name : '';
   }
 
+  /** another player just changed this standee's health */
+  healthChanged(): boolean {
+    return gameManager.lockoutManager.valueLocked(this.entity, this.figure, 'health');
+  }
+
   update(): void {
     if (this.entity.active && this.sheet()) {
       this.sheet.set(false);

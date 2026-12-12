@@ -411,6 +411,28 @@ body {
   }
 }
 
+// input lockout: the value another player just changed glows once, for the lockout period
+.lockout-changed {
+  animation: lockout-changed var(--ghs-lockout, 1000ms) ease-out;
+
+  // a control that shows its own value glows instead of fading
+  &.lockout {
+    opacity: 1;
+  }
+}
+
+@keyframes lockout-changed {
+  0%,
+  25% {
+    color: var(--ghs-color-yellow-light);
+    filter: drop-shadow(0 0 0.2em var(--ghs-color-yellow)) drop-shadow(0 0 0.6em var(--ghs-color-yellow));
+  }
+
+  100% {
+    filter: none;
+  }
+}
+
 .no-animations {
   transition: none !important;
   animation: none !important;

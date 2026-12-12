@@ -2,7 +2,8 @@
   class="element"
   [ngClass]="{
     consume: element.state === ElementState.consumed || element.state === ElementState.partlyConsumed,
-    lockout: gameManager.lockoutManager.elementLocked(element.type)
+    lockout: gameManager.lockoutManager.elementLocked(element.type),
+    'lockout-changed': gameManager.lockoutManager.elementLocked(element.type)
   }"
 >
   <ghs-element-icon [element]="element"></ghs-element-icon>
