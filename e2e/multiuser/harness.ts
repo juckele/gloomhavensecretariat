@@ -322,6 +322,60 @@ export class Client {
     );
   }
 
+  /**
+   * The log entries keyed by server revision (a merging server): changes, undos and redos, oldest first, with the
+   * label as the client shows it (without the 'serverSync' of another client's change).
+   */
+  async murLog(): Promise<{ type: string; revision: number; info: string[]; pending: boolean; server: boolean }[]> {
+    return this.page.evaluate(() =>
+      (window as any).gameManager.historyManager.log
+        .filter((entry: any) => entry.mur && entry.type !== 'rejected' && entry.type !== 'automatic')
+        .map((entry: any) => ({
+          type: entry.type,
+          revision: entry.revision,
+          info: entry.info[0] === 'serverSync' ? entry.info.slice(1) : entry.info,
+          pending: !!entry.pending,
+          server: !!entry.server
+        }))
+    );
+  }
+
+  /** opens the undo dialog (the log) from the main menu */
+  async openLog() {
+    await this.openMenu();
+    await this.page.locator('.menu-container.main .undo-dialog').first().click();
+    await this.page.locator('ghs-undo-dialog .entry.current').waitFor();
+  }
+
+  /** the log rows below the current state as the open undo dialog shows them: the number and the label */
+  async logRows(): Promise<{ number: string; text: string }[]> {
+    const rows = this.page.locator('ghs-undo-dialog .list.log .entry');
+    const all = await rows.evaluateAll((elements) =>
+      elements.map((element) => ({
+        current: element.classList.contains('current'),
+        number: (element.querySelector('.revision')?.textContent || '').trim().replace(/\.$/, ''),
+        text: (element.querySelector('.info')?.textContent || '').replace(/\s+/g, ' ').trim()
+      }))
+    );
+    const current = all.findIndex((row) => row.current);
+    return all.slice(current + 1).map(({ number, text }) => ({ number, text }));
+  }
+
+  /** selects a row of the open undo dialog by its number: the first tap asks, the second undoes back to it */
+  async undoToRow(number: string) {
+    const row = this.page.locator('ghs-undo-dialog .list.log .entry.linked', {
+      has: this.page.locator('.revision', { hasText: new RegExp(`^\\s*${number}\\.\\s*$`) })
+    });
+    await row.click();
+    await row.click();
+  }
+
+  /** goes offline the way a dropped connection does: the page sees its socket close */
+  async goOffline() {
+    await this.page.evaluate(() => (window as any).gameManager.serverSyncManager.ws.close());
+    await expect.poll(() => this.page.evaluate(() => (window as any).gameManager.serverSyncManager.connected())).toBe(false);
+  }
+
   /** the undo snapshots on the client's stack */
   async undos(): Promise<number> {
     return this.page.evaluate(() => (window as any).gameManager.stateManager.undos.length);

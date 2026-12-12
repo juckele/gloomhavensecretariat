@@ -122,7 +122,8 @@ test('with mur, a game state behind the own updates is skipped and a later one a
   if (a.serverMerges) {
     // applied: the server merged A's change with B's two
     expect(health(server, 'brute')).toBe(health(start, 'brute')! - 2);
-    // (the echo of A's own update takes an undo snapshot too, until step 8 keys the log by server revision)
+    // the echo of A's own update takes no undo snapshot, B's second change does
+    expect(await undos(a)).toBe(undosBefore + 1);
   } else {
     // applied: a server that doesn't merge dropped A's change, so A shows B's two changes only
     expect(health(server, 'brute')).toBe(health(start, 'brute'));

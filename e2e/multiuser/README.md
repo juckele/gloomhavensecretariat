@@ -1,6 +1,6 @@
 # Multi-user sync tests
 
-These tests play races between several real GHS clients and a real ghs-server, and check that every player's change survives and that every client ends up showing the same game. `conflicts.spec.ts` covers changes that cross on the way to the server, `undo.spec.ts` covers how table-wide undo should behave, `lockout.spec.ts` the input lockouts, `mur.spec.ts` the multi-user sync fields, `rejections.spec.ts` what a client does when a merging server rejects its change. Against a merging server (MUR step 5 with `GHSSERVER_MERGE=true`) all 27 pass. Against a server that doesn't merge, the 5 `conflicts.spec.ts` tests below the control fail and the 4 `rejections.spec.ts` tests are skipped, the same way on every run (against a server without acks, 2 of the `mur.spec.ts` tests are skipped too). The passing ones guard behavior that a fix must keep.
+These tests play races between several real GHS clients and a real ghs-server, and check that every player's change survives and that every client ends up showing the same game. `conflicts.spec.ts` covers changes that cross on the way to the server, `undo.spec.ts` covers how table-wide undo should behave, `lockout.spec.ts` the input lockouts, `mur.spec.ts` the multi-user sync fields, `rejections.spec.ts` what a client does when a merging server rejects its change, `log.spec.ts` the log and undo keyed by server revision. Against a merging server (MUR step 5 with `GHSSERVER_MERGE=true`, and the server's undo by revision) all 34 pass. Against a server that doesn't merge, the 5 `conflicts.spec.ts` tests below the control fail and the 4 `rejections.spec.ts` and 7 `log.spec.ts` tests are skipped, the same way on every run (against a server without acks, 2 of the `mur.spec.ts` tests are skipped too). The passing ones guard behavior that a fix must keep.
 
 Each client runs in its own browser context. The harness routes each client's websocket through a gate it can hold and release, so a race that needs two players tapping within a few hundred milliseconds of each other happens in the same order every time. Actions go through `commandManager.execute()`, the same path a tap in the UI takes (`before()`, the change, `after()`, send).
 
@@ -102,10 +102,28 @@ It also covers windows with unsaved changes (implementation step 9). The figure 
 
 **after a server restart, a resent change is not confirmed and not applied twice.** The server applies A's change, the answer is lost, and the server restarts, so it no longer knows which of A's updates it handled. A resends, and the server rejects it as `not-confirmed` instead of applying it twice. A shows "Not confirmed: … The connection was interrupted; check the board." A new change after the restart lands.
 
+## The log and undo
+
+`log.spec.ts` covers implementation step 8. With a merging server every client numbers a change by the server revision it was stored as, an own change too once the server acknowledged it (until then it shows as pending), and undo and redo name the revisions they revert (`revert`), all steps in one update. These tests need a merging server and are skipped without one.
+
+**log rows show the same server revision on every client.** B's change crosses A's, so A skips a game state and the server stores A's change after B's. Both logs end with the same three revisions and labels, in the server's order, and both undo dialogs number the rows the same.
+
+**your own change is logged once, also when the server merged it with another change.** The server echoes each update back to its sender; the echo isn't logged or given an undo snapshot again.
+
+**undo names the revision it reverts and keeps another player's crossing change.** A's undo is a `game-undo` with `revert: [n]`; B's change made at the same moment stays. Both log the undo as the same revision, labelled "Undo #n".
+
+**two players undoing the same revision at once revert it once, and neither is rejected.** One new revision, no `rejected`, no notice, and each client logs the one revert once.
+
+**redo names the revert it undoes.** `game-redo` with `revert: [u]`, logged as "Redo #u" on both clients.
+
+**undoing back to a row of the log reverts every later revision in one update.** Two taps on a row of the undo dialog send one `game-undo` naming the three revisions, newest first, which land as one revision.
+
+**an undo made offline goes as a new change on reconnect, logged as undo #N.** Offline the client restores its snapshot and keeps the update, a plain `game` labelled `["undo", "n"]`, for the resend; the server merges it with B's change made meanwhile.
+
 ## Server-side tests
 
 The server repository has the main root cause as a fast JUnit test, `MultiUserConflictTests.concurrentUpdateOnSameRevisionIsNotDroppedSilently`: the second of two updates on the same revision must be stored or answered with an error. Today it gets neither. Note that the existing `ServerTests.sameRevisionUpdateOnlyRefreshesPlaySeconds` asserts today's behavior (an equal revision `game` message only updates `playSeconds`), so a fix will have to change that test too. The client sends play time as `game-update`, which has its own path.
 
 ## Not covered yet
 
-Decks drawn or shuffled by two players at once, a reconnect after the server pruned a base, mixed tables of MUR and non-MUR clients, and the log and undo by server revision (see the Tests table in `docs/multi-user-resilience.md`).
+Decks drawn or shuffled by two players at once, a reconnect after the server pruned a base, and mixed tables of MUR and non-MUR clients (see the Tests table in `docs/multi-user-resilience.md`).
