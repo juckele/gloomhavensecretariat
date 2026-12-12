@@ -297,7 +297,7 @@ describe('ServerSyncManager', () => {
         expect(gameManager.stateManager.redos).toEqual([]);
       });
 
-      it('resends the unacknowledged updates after a reconnect, in order and exactly as sent', () => {
+      it('resends the unacknowledged updates after a reconnect, in order, with the game state each was built on', () => {
         open();
         receive({ type: 'game', payload: game(5), ack: 0, mur: 1 });
         const raw = () => ws.send.mock.calls.map((call: any[]) => call[0]);
@@ -311,7 +311,12 @@ describe('ServerSyncManager', () => {
         receive({ type: 'game', payload: game(6), ack: 1, mur: 1 });
         // the reply doesn't account for seq 2 and 3 yet
         expect(fromModel).not.toHaveBeenCalled();
-        expect(raw().slice(1)).toEqual(unacknowledged);
+        const resent = raw()
+          .slice(1)
+          .map((message: string) => JSON.parse(message));
+        const [b, c] = unacknowledged.map((message: string) => JSON.parse(message));
+        // seq 2 was built on seq 1, which the server acknowledged and may have pruned since
+        expect(resent).toEqual([{ ...b, base: { location: 'a' } }, c]);
 
         // later messages resend nothing
         receive({ type: 'game', payload: game(7), ack: 1 });

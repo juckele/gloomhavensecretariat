@@ -1,4 +1,4 @@
-import { MAX_UNACKNOWLEDGED, SyncFields, SyncLocks, SyncState, UpdateMeta } from 'src/app/game/businesslogic/SyncState';
+import { BASE_AGE, MAX_UNACKNOWLEDGED, SyncFields, SyncLocks, SyncState, UpdateMeta } from 'src/app/game/businesslogic/SyncState';
 
 class MemoryStorage implements Storage {
   private items = new Map<string, string>();
@@ -380,6 +380,96 @@ describe('SyncState', () => {
       expect(reloaded.reject(1)).toEqual([
         { seq: 1, type: 'game', meta: { origin: 'automatic', info: ['gameClock.automaticGameClockOut'] } }
       ]);
+    });
+  });
+
+  describe('a server that lost its record', () => {
+    it('starts a new id and numbering when nothing waits for a resend', () => {
+      merging(state);
+      update(state);
+      state.acknowledge(1);
+      const client = state.client;
+      // the server restarted: it acknowledges nothing of this id
+      merging(state, 0);
+      expect(state.client).not.toBe(client);
+      expect(state.seq).toBe(0);
+      expect(update(state)!.seq).toBe(1);
+    });
+
+    it('keeps the id while updates wait for a resend, the server answers them as not confirmed', () => {
+      merging(state);
+      update(state);
+      update(state);
+      state.acknowledge(1);
+      const client = state.client;
+      merging(state, 0);
+      expect(state.client).toBe(client);
+      expect(seqs(state.resend())).toEqual([2]);
+    });
+
+    it('keeps the id of a new client', () => {
+      const client = state.client;
+      merging(state, 0);
+      expect(state.client).toBe(client);
+    });
+  });
+
+  describe('base', () => {
+    const game = (revision: number) => JSON.stringify({ revision: revision });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('resends an update with the server game state it was built on', () => {
+      merging(state);
+      state.applied(5, game(5));
+      const sent = update(state, true, undefined, { revision: 6 })!;
+      expect(sent.base).toBeUndefined();
+      state.connected();
+      state.answered({ mur: 1, ack: 0 });
+      const [resent] = state.resend().map((message) => JSON.parse(message));
+      expect(resent).toEqual({ ...sent, base: { revision: 5 } });
+    });
+
+    it('resends an update built on an acknowledged one with that one as its base', () => {
+      merging(state);
+      update(state, true, undefined, { revision: 6 });
+      update(state, true, undefined, { revision: 7 });
+      update(state, true, undefined, { revision: 8 });
+      state.connected();
+      state.acknowledge(1);
+      state.answered({ mur: 1, ack: 1 });
+      const resent = state.resend().map((message) => JSON.parse(message));
+      expect(resent.map((message) => message.seq)).toEqual([2, 3]);
+      expect(resent[0].base).toEqual({ revision: 6 });
+      // the server gets seq 2 first and keeps it
+      expect(resent[1].base).toBeUndefined();
+    });
+
+    it('sends the base with an update built on a game state applied long ago', () => {
+      merging(state);
+      const now = Date.now();
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+      state.applied(5, game(5));
+      expect(update(state)!.base).toBeUndefined();
+      state.applied(6, game(6));
+      clock.mockReturnValue(now + BASE_AGE + 1);
+      const sent = update(state)!;
+      expect(sent).toMatchObject({ builtOn: 'rev 6', base: { revision: 6 } });
+      // not twice in a resend
+      state.connected();
+      state.acknowledge(1);
+      state.answered({ mur: 1, ack: 1 });
+      expect(state.resend().map((message) => JSON.parse(message))).toEqual([sent]);
+    });
+
+    it('keeps no game state while nothing is kept for a resend', () => {
+      state.connected();
+      state.answered({ ack: 0 });
+      expect(state.serialize({ revision: 5 })).toBeUndefined();
+      merging(state);
+      expect(state.serialize({ revision: 5 })).toBe(game(5));
     });
   });
 });

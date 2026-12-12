@@ -9,6 +9,9 @@ export const MAX_UNACKNOWLEDGED = 100;
 const STORAGE_KEY = 'ghs-sync';
 const UPDATE_KEY = 'ghs-sync-update-';
 
+/** an update built on a server game state applied longer ago than this carries that game state (`base`) */
+export const BASE_AGE = 2 * 60 * 1000;
+
 /** the seqs dropped after a rejection that are remembered, to drop later updates built on them too */
 const MAX_DROPPED = 100;
 
@@ -42,12 +45,16 @@ export type DroppedUpdate = { seq: number; type: string; meta: UpdateMeta };
 type Unacknowledged = {
   seq: number;
   type: string;
-  // the message as sent, a resend repeats it exactly
+  // the message as sent, a resend repeats it, with its base added if it has none
   message: string;
   // the connection it was sent on, -1 if it wasn't sent yet
   connection: number;
   builtOn: string | undefined;
   meta: UpdateMeta;
+  // the game state `builtOn` names, for a resend after the server may have pruned it; in memory only
+  base?: string;
+  // the message carries `base` already
+  withBase?: boolean;
 };
 
 type StoredUpdate = { seq: number; type: string; builtOn: string | undefined; origin: UpdateOrigin; info?: string[] };
@@ -104,6 +111,9 @@ export class SyncState {
   awaitingGame: boolean = false;
   private connection: number = 0;
   private releaseLock: (() => void) | undefined;
+  // the last server game state applied, serialized, and when, while updates are kept for a resend
+  private appliedGame: string | undefined;
+  private appliedAt: number = 0;
   // seqs dropped after a rejection: an update built on one of them is dropped too
   private dropped: Set<number> = new Set();
 
@@ -136,6 +146,10 @@ export class SyncState {
     this.lastMur = this.mur;
     if (!this.mur) {
       this.drop(this.unacknowledged.length);
+    } else if (message.ack === 0 && this.seq > 0 && !this.unacknowledged.length) {
+      // the server lost its record of this id (a restart, or a long absence) and would reject the next update as
+      // not confirmed, though nothing is waiting for a resend: a new id and numbering
+      this.reset(this.target);
     }
     this.save();
   }
@@ -154,7 +168,7 @@ export class SyncState {
    */
   numberUpdate(
     open: boolean,
-    build: (fields: SyncFields) => string,
+    build: (fields: SyncFields & { base?: unknown }) => string,
     type: string = 'game',
     meta: UpdateMeta = { origin: 'player' }
   ): string | undefined {
@@ -163,9 +177,15 @@ export class SyncState {
       return undefined;
     }
     this.seq++;
-    const fields: SyncFields = { client: this.client, seq: this.seq };
+    const fields: SyncFields & { base?: unknown } = { client: this.client, seq: this.seq };
     if (this.builtOn) {
       fields.builtOn = this.builtOn;
+    }
+    // the server keeps its game states for a few minutes, an update built on an older one carries it
+    const base = this.builtOn && this.builtOn.startsWith('rev ') ? this.appliedGame : undefined;
+    const withBase = !!base && open && Date.now() - this.appliedAt > BASE_AGE;
+    if (withBase) {
+      fields.base = JSON.parse(base!);
     }
     const message = build(fields);
     if (queueing) {
@@ -175,7 +195,9 @@ export class SyncState {
         message: message,
         connection: open ? this.connection : -1,
         builtOn: this.builtOn,
-        meta: meta
+        meta: meta,
+        base: base,
+        withBase: withBase
       });
       this.write(UPDATE_KEY + this.seq, message);
       if (this.unacknowledged.length > MAX_UNACKNOWLEDGED) {
@@ -188,10 +210,20 @@ export class SyncState {
     return message;
   }
 
-  /** a server game state was applied, the next update is built on it */
-  applied(revision: number) {
+  /**
+   * A server game state was applied, the next update is built on it. With updates kept for a resend, the game state
+   * (serialized, see `serialize()`) is kept too, as the base of the next update for a server that pruned it.
+   */
+  applied(revision: number, game: string | undefined = undefined) {
     this.builtOn = 'rev ' + (revision || 0);
+    this.appliedGame = game;
+    this.appliedAt = Date.now();
     this.save();
+  }
+
+  /** a game state about to be applied, serialized as a base for `applied()`, undefined while nothing is kept for a resend */
+  serialize(game: unknown): string | undefined {
+    return this.queueing(true) ? JSON.stringify(game) : undefined;
   }
 
   /** the server has handled every update up to `ack` */
@@ -202,6 +234,12 @@ export class SyncState {
     const count = this.unacknowledged.findIndex((update) => update.seq > ack);
     const acknowledged = count === -1 ? this.unacknowledged.length : count;
     if (acknowledged > 0) {
+      const last = this.unacknowledged[acknowledged - 1];
+      const next = this.unacknowledged[acknowledged];
+      // the server stored the acknowledged update as the base of the next, for a resend it keeps it as its base
+      if (next && next.builtOn === 'seq ' + last.seq && !next.base) {
+        next.base = payloadOf(last.message);
+      }
       this.drop(acknowledged);
       this.save();
     }
@@ -242,14 +280,22 @@ export class SyncState {
     return this.mur && typeof ack === 'number' && this.unacknowledged.some((update) => update.seq > ack);
   }
 
-  /** the unacknowledged updates not sent on the current connection, in order, now counted as sent on it */
+  /**
+   * The unacknowledged updates not sent on the current connection, in order, now counted as sent on it. Each carries
+   * the game state it was built on if that is known, the server may have pruned it meanwhile.
+   */
   resend(): string[] {
     if (!this.mur) {
       return [];
     }
     const resend = this.unacknowledged.filter((update) => update.connection !== this.connection);
     resend.forEach((update) => (update.connection = this.connection));
-    return resend.map((update) => update.message);
+    return resend.map((update) =>
+      update.base && !update.withBase && update.message.endsWith('}')
+        ? // the message is a JSON object: the base goes in beside the other fields
+          update.message.substring(0, update.message.length - 1) + ',"base":' + update.base + '}'
+        : update.message
+    );
   }
 
   /** a new id and numbering, `target` changes for another server or game code, a duplicated tab keeps it */
@@ -361,5 +407,15 @@ export class SyncState {
     } catch {
       // nothing stored
     }
+  }
+}
+
+/** the game state of a sent update, serialized, undefined if it can't be read */
+function payloadOf(message: string): string | undefined {
+  try {
+    const payload = JSON.parse(message).payload;
+    return payload ? JSON.stringify(payload) : undefined;
+  } catch {
+    return undefined;
   }
 }

@@ -274,6 +274,7 @@ export class ServerSyncManager {
     this.syncStart();
     const gameModel: GameModel = message.payload as GameModel;
     const previous = this.game.toModel();
+    const base = this.sync.serialize(gameModel);
     const rejection = this.afterRejection;
     this.afterRejection = undefined;
 
@@ -304,7 +305,7 @@ export class ServerSyncManager {
     }
 
     this.game.fromModel(gameModel, true);
-    this.sync.applied(gameModel.revision);
+    this.sync.applied(gameModel.revision, base);
     gameManager.lockoutManager.lockChanges(previous, this.game.toModel());
     gameManager.stateManager.saveLocal();
     gameManager.triggerUiChange(true);
@@ -320,6 +321,7 @@ export class ServerSyncManager {
     this.syncStart();
     const gameModel: GameModel = message.payload as GameModel;
     const previous = this.game.toModel();
+    const base = this.sync.serialize(gameModel);
     gameManager.historyManager.addServerLog(undo ? 'undo' : 'redo', gameModel, message);
 
     const stateManager = gameManager.stateManager;
@@ -352,7 +354,7 @@ export class ServerSyncManager {
     }
 
     this.game.fromModel(gameModel, true);
-    this.sync.applied(gameModel.revision);
+    this.sync.applied(gameModel.revision, base);
     gameManager.lockoutManager.lockChanges(previous, this.game.toModel());
     stateManager.saveLocal();
     stateManager.saveStorage();
