@@ -1,6 +1,6 @@
 # Multi-user sync tests
 
-These tests play races between several real GHS clients and a real ghs-server, and check that every player's change survives and that every client ends up showing the same game. `conflicts.spec.ts` covers changes that cross on the way to the server, `undo.spec.ts` covers how table-wide undo should behave. Today 7 tests fail and 5 pass, the same way on every run. The passing ones guard behavior that a fix must keep.
+These tests play races between several real GHS clients and a real ghs-server, and check that every player's change survives and that every client ends up showing the same game. `conflicts.spec.ts` covers changes that cross on the way to the server, `undo.spec.ts` covers how table-wide undo should behave, `lockout.spec.ts` the input lockouts. Today 5 tests fail and 10 pass, the same way on every run. The passing ones guard behavior that a fix must keep.
 
 Each client runs in its own browser context. The harness routes each client's websocket through a gate it can hold and release, so a race that needs two players tapping within a few hundred milliseconds of each other happens in the same order every time. Actions go through `commandManager.execute()`, the same path a tap in the UI takes (`before()`, the change, `after()`, send).
 
@@ -42,13 +42,13 @@ So two changes made from the same revision can't both survive. The maintainer de
 
 ## Undo
 
-Undo is table-wide: it reverts the latest change at the table, whoever made it. So that a tap on undo always undoes what the button showed when the player decided to tap it, undo is disabled for a short window (about half a second, to be tuned) after an update from another client arrives. The tests use a 1 s window for wide timing margins and set it through `UNDO_LOCKOUT_SETTING` in `harness.ts`. That option doesn't exist yet, so when it lands, put its real name there.
+Undo is table-wide: it reverts the latest change at the table, whoever made it. So that a tap on undo always undoes what the button showed when the player decided to tap it, undo is disabled for a short window (about half a second, to be tuned) after an update from another client arrives. The window is the client's input lockout setting (`inputLockout`, 1 s by default), which also locks the controls for whatever the other client changed. The tests use a 1 s window for wide timing margins and set it through `UNDO_LOCKOUT_SETTING` in `harness.ts`.
 
 Undo today restores the snapshot on top of the client's own undo stack. A client pushes a snapshot when it applies another client's change, which is what makes undo table-wide already.
 
-**a tap on undo right after another player's change does nothing.** Fails today. A has the menu open on "undo Brute", B's Spellweaver change lands, and A taps within the window. The tap goes through and undoes B's change. The test also checks (softly) that the button shows as disabled.
+**a tap on undo right after another player's change does nothing.** Passes since the input lockout. A has the menu open on "undo Brute", B's Spellweaver change lands, and A taps within the window. The tap goes through and undoes B's change. The test also checks (softly) that the button shows as disabled.
 
-**Ctrl+Z right after another player's change does nothing, and works once the window has passed.** Fails today, same as above through the keyboard shortcut.
+**Ctrl+Z right after another player's change does nothing, and works once the window has passed.** Passes since the input lockout, same as above through the keyboard shortcut.
 
 **once the window has passed, undo reverts the latest change at the table, whoever made it.** Passes today.
 
@@ -58,7 +58,11 @@ Undo today restores the snapshot on top of the client's own undo stack. A client
 
 **two players tapping undo at the same moment undo one change.** Passes today, by accident: the second undo has the same revision and gets dropped. A fix that stops dropping same-revision updates must not turn this into two undos. An undo that names the change it reverts ("undo #42") would make this naturally idempotent.
 
-The undo dialog's undo button and its multi-step undo (clicking an older entry) should follow the same window. They aren't tested yet.
+The undo dialog's undo button and its multi-step undo (clicking an older entry) follow the same window. They aren't tested yet.
+
+## Input lockouts
+
+`lockout.spec.ts` covers the lockout on other controls: another player's change to fire locks fire on this screen and leaves ice live, another player's change to a character's health locks the health buttons in an open figure window (which shows the new value), and a player's own change locks nothing.
 
 ## Server-side tests
 

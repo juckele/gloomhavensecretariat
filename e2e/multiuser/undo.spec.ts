@@ -6,8 +6,8 @@ import { board, BRUTE, Client, health, party, serverSnapshot, settle, SPELLWEAVE
 // disabled for a short window after an update from another client arrives. These tests use a
 // 1 s window (wide margins for the harness), set through UNDO_LOCKOUT_SETTING in harness.ts.
 //
-// The lockout tests fail today because the option doesn't exist. The rest pass today and are
-// there so the lockout (and any fix for the dropped updates in conflicts.spec.ts) keeps them passing.
+// Besides the two lockout tests, they are there so the lockout (and any fix for the dropped
+// updates in conflicts.spec.ts) keeps undo working.
 
 const LOCKOUT = 1000;
 

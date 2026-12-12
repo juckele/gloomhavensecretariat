@@ -336,10 +336,10 @@ export async function party(browser: Browser, label: string, names: string[] = [
 }
 
 /**
- * The setting for how long (ms) undo stays disabled after an update from another client arrives.
- * The option doesn't exist yet: when it lands, put its real name here.
+ * The setting for how long (ms) undo, and the controls for what another client changed, stay disabled
+ * after that client's update arrives.
  */
-export const UNDO_LOCKOUT_SETTING = 'undoLockout';
+export const UNDO_LOCKOUT_SETTING = 'inputLockout';
 
 export const BRUTE = 1;
 export const SPELLWEAVER = 2;
