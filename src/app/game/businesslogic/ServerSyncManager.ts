@@ -223,6 +223,7 @@ export class ServerSyncManager {
     patchSync.start(message);
     const rejected = message.rejected && message.seq !== undefined ? patchSync.rejected(message.seq) : undefined;
     const gameModel: GameModel = patchSync.received(message.payload as GameModel, !!message.migrated);
+    const previous = this.game.toModel();
 
     if (this.automaticTheme && !!gameModel.edition) {
       this.automaticTheme = false;
@@ -261,6 +262,7 @@ export class ServerSyncManager {
         rebased = true;
       }
     }
+    gameManager.lockoutManager.lockChanges(previous, this.game.toModel());
 
     gameManager.stateManager.saveLocal();
     gameManager.triggerUiChange(true);
@@ -276,6 +278,7 @@ export class ServerSyncManager {
     this.gameReceived = true;
     this.syncStart();
     const gameModel: GameModel = gameManager.patchSyncManager.received(message.payload as GameModel, !!message.migrated);
+    const previous = this.game.toModel();
     gameManager.historyManager.addServerLog(undo ? 'undo' : 'redo', gameModel, message);
 
     const stateManager = gameManager.stateManager;
@@ -309,6 +312,7 @@ export class ServerSyncManager {
 
     this.game.fromModel(gameModel, true);
     gameManager.patchSyncManager.applied();
+    gameManager.lockoutManager.lockChanges(previous, this.game.toModel());
     stateManager.saveLocal();
     stateManager.saveStorage();
     gameManager.triggerUiChange(true);

@@ -401,6 +401,16 @@ body {
   pointer-events: none !important;
 }
 
+// input lockout: another player just changed what this control changes
+.lockout {
+  pointer-events: none !important;
+  opacity: 0.5;
+
+  * {
+    pointer-events: none !important;
+  }
+}
+
 .no-animations {
   transition: none !important;
   animation: none !important;

@@ -133,9 +133,18 @@ export class CharacterInitiativeComponent implements OnInit, OnChanges, AfterVie
     }
   }
 
+  /** another player just set this initiative */
+  locked(): boolean {
+    return gameManager.lockoutManager.valueLocked(this.figure, this.figure, 'initiative');
+  }
+
   updateInitiative(event: any) {
     if (this.reveal) {
       this.disableReveal();
+    }
+    if (this.locked()) {
+      event.target.value = this.formatInitiative();
+      return;
     }
     const initiative: number = isNaN(+event.target.value) ? 0 : +event.target.value;
     if (
@@ -180,7 +189,7 @@ export class CharacterInitiativeComponent implements OnInit, OnChanges, AfterVie
   }
 
   setInitiative(initiative: number) {
-    if (gameManager.roundManager.canSetInitiative(this.figure, initiative) && initiative !== this.figure.initiative) {
+    if (!this.locked() && gameManager.roundManager.canSetInitiative(this.figure, initiative) && initiative !== this.figure.initiative) {
       gameManager.entityManager.before(this.character, this.figure, 'setInitiative', initiative);
       gameManager.roundManager.setInitiative(this.figure, initiative);
       gameManager.stateManager.after();

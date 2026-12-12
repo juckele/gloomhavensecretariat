@@ -168,8 +168,20 @@ export class UndoDialogComponent implements OnInit {
     }
   }
 
+  undo() {
+    if (!gameManager.lockoutManager.undoLocked()) {
+      gameManager.stateManager.undo();
+    }
+  }
+
+  redo() {
+    if (!gameManager.lockoutManager.undoLocked()) {
+      gameManager.stateManager.redo();
+    }
+  }
+
   disabled(row: LogRow): boolean {
-    if (!row.link) {
+    if (!row.link || gameManager.lockoutManager.undoLocked()) {
       return true;
     }
     if (row.link.type === 'undo') {

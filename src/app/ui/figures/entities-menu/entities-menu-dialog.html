@@ -65,7 +65,13 @@
                 [overlayX]="'center'"
               >
                 <span class="spacer"></span>
-                <img tabclick (click)="markerHelper.toggleCharacterMarker()" class="icon character-icon" [src]="character.iconUrl" />
+                <img
+                  tabclick
+                  [class.lockout]="gameManager.lockoutManager.valueLocked(character, character, 'marker')"
+                  (click)="markerHelper.toggleCharacterMarker()"
+                  class="icon character-icon"
+                  [src]="character.iconUrl"
+                />
                 <span class="character-title" [ngClass]="{ absent: character.absent }">{{
                   gameManager.characterManager.characterName(character, true)
                 }}</span>
@@ -77,6 +83,7 @@
                     [src]="'./assets/images/status/' + (character.absent ? 'absent' : 'present') + '.svg'"
                     [ghs-tooltip]="character.absent ? 'character.present' : 'character.absent'"
                     tabclick
+                    [class.lockout]="locked('absent')"
                     (click)="characterHelper.toggleAbsent()"
                   />
                 }
@@ -359,6 +366,7 @@
                 <ghs-pointer-input
                   class="button"
                   tabclick
+                  [class.lockout]="locked('health')"
                   (singleClick)="healthHelper.changeHealth(-1)"
                   [repeat]="true"
                   [ngClass]="{
@@ -404,6 +412,7 @@
                 <ghs-pointer-input
                   class="button"
                   tabclick
+                  [class.lockout]="locked('health')"
                   (singleClick)="healthHelper.changeHealth(1)"
                   [repeat]="true"
                   [ngClass]="{
@@ -428,6 +437,7 @@
                   <ghs-pointer-input
                     class="button"
                     tabclick
+                    [class.lockout]="locked('movement', 'attack')"
                     (singleClick)="trapHelper.changeTrapDamage(-1)"
                     [repeat]="true"
                     [ngClass]="{ disabled: summon.movement + trapDamage === 0 }"
@@ -441,7 +451,13 @@
                   <span class="badge badge-right health-count" [value-sign]="trapDamage" [hideEmpty]="true"></span>
                 </span>
                 <span class="item">
-                  <ghs-pointer-input class="button" tabclick (singleClick)="trapHelper.changeTrapDamage(1)" [repeat]="true">
+                  <ghs-pointer-input
+                    class="button"
+                    tabclick
+                    [class.lockout]="locked('movement', 'attack')"
+                    (singleClick)="trapHelper.changeTrapDamage(1)"
+                    [repeat]="true"
+                  >
                     <img class="ghs-svg" src="./assets/images/plus.svg" />
                   </ghs-pointer-input>
                 </span>
@@ -452,6 +468,7 @@
                   <ghs-pointer-input
                     class="button"
                     tabclick
+                    [class.lockout]="locked('movement', 'attack')"
                     (singleClick)="trapHelper.changeTrapHeal(-1)"
                     [repeat]="true"
                     [ngClass]="{ disabled: summon.attack === 'X' || +summon.attack + trapHeal === 0 }"
@@ -475,6 +492,7 @@
                   <ghs-pointer-input
                     class="button"
                     tabclick
+                    [class.lockout]="locked('movement', 'attack')"
                     (singleClick)="trapHelper.changeTrapHeal(1)"
                     [repeat]="true"
                     [ngClass]="{ disabled: summon.attack === 'X' }"
@@ -494,6 +512,7 @@
                 class="button"
                 [ngClass]="{ disabled: character.experience + experience === 0 }"
                 tabclick
+                [class.lockout]="locked('experience')"
                 (singleClick)="experience -= 1"
                 [repeat]="true"
               >
@@ -506,7 +525,13 @@
               <span class="badge badge-right" [value-sign]="experience" [hideEmpty]="true"></span>
             </span>
             <span class="item">
-              <ghs-pointer-input class="button" tabclick (singleClick)="experience += 1" [repeat]="true">
+              <ghs-pointer-input
+                class="button"
+                tabclick
+                [class.lockout]="locked('experience')"
+                (singleClick)="experience += 1"
+                [repeat]="true"
+              >
                 <img class="ghs-svg" src="./assets/images/plus.svg" />
               </ghs-pointer-input>
             </span>
@@ -522,6 +547,7 @@
                   class="button"
                   [ngClass]="{ disabled: character.loot + loot === 0 }"
                   tabclick
+                  [class.lockout]="locked('loot')"
                   (singleClick)="loot -= 1"
                   [repeat]="true"
                 >
@@ -534,7 +560,7 @@
                 <span class="badge badge-right" [value-sign]="loot" [hideEmpty]="true"></span>
               </span>
               <span class="item">
-                <ghs-pointer-input class="button" tabclick (singleClick)="loot += 1" [repeat]="true">
+                <ghs-pointer-input class="button" tabclick [class.lockout]="locked('loot')" (singleClick)="loot += 1" [repeat]="true">
                   <img class="ghs-svg" src="./assets/images/plus.svg" />
                 </ghs-pointer-input>
               </span>
@@ -547,6 +573,7 @@
                   class="button"
                   [ngClass]="{ disabled: character.token + characterToken === 0 }"
                   tabclick
+                  [class.lockout]="locked('token', 'tokenValues')"
                   (singleClick)="characterToken -= 1"
                   [repeat]="true"
                 >
@@ -559,7 +586,13 @@
                 <span class="badge badge-right" [value-sign]="characterToken" [hideEmpty]="true"></span>
               </span>
               <span class="item">
-                <ghs-pointer-input class="button" tabclick (singleClick)="characterToken += 1" [repeat]="true">
+                <ghs-pointer-input
+                  class="button"
+                  tabclick
+                  [class.lockout]="locked('token', 'tokenValues')"
+                  (singleClick)="characterToken += 1"
+                  [repeat]="true"
+                >
                   <img class="ghs-svg" src="./assets/images/plus.svg" />
                 </ghs-pointer-input>
               </span>
@@ -570,6 +603,7 @@
                     class="button"
                     [ngClass]="{ disabled: character.tokenValues[i] + characterTokenValues[i] === 0 }"
                     tabclick
+                    [class.lockout]="locked('token', 'tokenValues')"
                     (singleClick)="characterTokenValues[i] -= 1"
                     [repeat]="true"
                   >
@@ -585,7 +619,13 @@
                   <span class="badge badge-right" [value-sign]="characterTokenValues[i]" [hideEmpty]="true"></span>
                 </span>
                 <span class="item">
-                  <ghs-pointer-input class="button" tabclick (singleClick)="characterTokenValues[i] += 1" [repeat]="true">
+                  <ghs-pointer-input
+                    class="button"
+                    tabclick
+                    [class.lockout]="locked('token', 'tokenValues')"
+                    (singleClick)="characterTokenValues[i] += 1"
+                    [repeat]="true"
+                  >
                     <img class="ghs-svg" src="./assets/images/plus.svg" />
                   </ghs-pointer-input>
                 </span>
@@ -611,6 +651,7 @@
                     (!!figure && !!entity && gameManager.conditionManager.isImmune(entity, figure, ConditionName.bless))
                 }"
                 tabclick
+                [class.lockout]="deckLocked()"
                 (singleClick)="bless -= 1"
                 [repeat]="true"
               >
@@ -653,6 +694,7 @@
                     (!!figure && !!entity && gameManager.conditionManager.isImmune(entity, figure, ConditionName.bless))
                 }"
                 tabclick
+                [class.lockout]="deckLocked()"
                 (singleClick)="bless += 1"
                 [repeat]="true"
               >
@@ -671,6 +713,7 @@
                     (!!figure && !!entity && gameManager.conditionManager.isImmune(entity, figure, ConditionName.curse))
                 }"
                 tabclick
+                [class.lockout]="deckLocked()"
                 (singleClick)="curse -= 1"
                 [repeat]="true"
               >
@@ -713,6 +756,7 @@
                     (!!figure && !!entity && gameManager.conditionManager.isImmune(entity, figure, ConditionName.curse))
                 }"
                 tabclick
+                [class.lockout]="deckLocked()"
                 (singleClick)="curse += 1"
                 [repeat]="true"
               >
@@ -733,6 +777,7 @@
                     (!!figure && !!entity && gameManager.conditionManager.isImmune(entity, figure, ConditionName.empower))
                 }"
                 tabclick
+                [class.lockout]="deckLocked()"
                 (singleClick)="empower -= 1"
                 [repeat]="true"
               >
@@ -783,6 +828,7 @@
                     (!!figure && !!entity && gameManager.conditionManager.isImmune(entity, figure, ConditionName.empower))
                 }"
                 tabclick
+                [class.lockout]="deckLocked()"
                 (singleClick)="!empowerChar ? amHelper.selectAdditionalAM(AttackModifierType.empower) : (empower += 1)"
                 [repeat]="true"
               >
@@ -803,6 +849,7 @@
                     (!!figure && !!entity && gameManager.conditionManager.isImmune(entity, figure, ConditionName.enfeeble))
                 }"
                 tabclick
+                [class.lockout]="deckLocked()"
                 (singleClick)="enfeeble -= 1"
                 [repeat]="true"
               >
@@ -853,6 +900,7 @@
                     (!!figure && !!entity && gameManager.conditionManager.isImmune(entity, figure, ConditionName.enfeeble))
                 }"
                 tabclick
+                [class.lockout]="deckLocked()"
                 (singleClick)="!enfeebleChar ? amHelper.selectAdditionalAM(AttackModifierType.enfeeble) : (enfeeble += 1)"
                 [repeat]="true"
               >
@@ -864,7 +912,13 @@
           <!-- OBJECTIVE ENTITY ID -->
           @if (!!entity && gameManager.isObjectiveEntity(entity)) {
             <span class="item">
-              <ghs-pointer-input class="button" tabclick (singleClick)="objectiveHelper.changeId(-1)" [repeat]="true">
+              <ghs-pointer-input
+                class="button"
+                tabclick
+                [class.lockout]="locked('number')"
+                (singleClick)="objectiveHelper.changeId(-1)"
+                [repeat]="true"
+              >
                 <img class="ghs-svg" src="./assets/images/left.svg" />
               </ghs-pointer-input>
             </span>
@@ -872,7 +926,13 @@
               <span class="objective-marker">{{ gameManager.toObjectiveEntity(entity).number + objectiveId }}</span>
             </span>
             <span class="item">
-              <ghs-pointer-input class="button" tabclick (singleClick)="objectiveHelper.changeId(1)" [repeat]="true">
+              <ghs-pointer-input
+                class="button"
+                tabclick
+                [class.lockout]="locked('number')"
+                (singleClick)="objectiveHelper.changeId(1)"
+                [repeat]="true"
+              >
                 <img class="ghs-svg" src="./assets/images/right.svg" />
               </ghs-pointer-input>
             </span>
@@ -882,7 +942,13 @@
           @if (!!figure && gameManager.isObjectiveContainer(figure)) {
             @let objective = gameManager.toObjectiveContainer(figure);
             <span class="item">
-              <ghs-pointer-input class="button" tabclick (singleClick)="objectiveHelper.changeMarker(-1)" [repeat]="true">
+              <ghs-pointer-input
+                class="button"
+                tabclick
+                [class.lockout]="locked('marker') || figureLocked('marker')"
+                (singleClick)="objectiveHelper.changeMarker(-1)"
+                [repeat]="true"
+              >
                 <img class="ghs-svg" src="./assets/images/left.svg" />
               </ghs-pointer-input>
             </span>
@@ -913,7 +979,13 @@
               </span>
             }
             <span class="item">
-              <ghs-pointer-input class="button" tabclick (singleClick)="objectiveHelper.changeMarker(1)" [repeat]="true">
+              <ghs-pointer-input
+                class="button"
+                tabclick
+                [class.lockout]="locked('marker') || figureLocked('marker')"
+                (singleClick)="objectiveHelper.changeMarker(1)"
+                [repeat]="true"
+              >
                 <img class="ghs-svg" src="./assets/images/right.svg" />
               </ghs-pointer-input>
             </span>
@@ -961,7 +1033,12 @@
               [ghs-tooltip]="'game.' + (!!entity && gameManager.isCharacter(entity) ? 'exhausted' : 'dead')"
               [ngClass]="{ active: !!entity && gameManager.isCharacter(entity) && gameManager.toCharacter(entity).exhausted }"
             >
-              <a class="button" tabclick (click)="healthHelper.toggleDeadExhausted()">
+              <a
+                class="button"
+                tabclick
+                [class.lockout]="locked('dead', 'exhausted', 'health')"
+                (click)="healthHelper.toggleDeadExhausted()"
+              >
                 <img
                   class="ghs-svg"
                   [src]="'./assets/images/status/' + (!!entity && gameManager.isCharacter(entity) ? 'exhausted' : 'dead') + '.svg'"
@@ -972,7 +1049,13 @@
             <!-- Max HP -->
             @if (!isTrapSummon) {
               <span class="item max-health-container">
-                <ghs-pointer-input class="button" tabclick (singleClick)="healthHelper.changeMaxHealth(-1)" [repeat]="true">
+                <ghs-pointer-input
+                  class="button"
+                  tabclick
+                  [class.lockout]="locked('maxHealth') || figureLocked('health')"
+                  (singleClick)="healthHelper.changeMaxHealth(-1)"
+                  [repeat]="true"
+                >
                   <img class="ghs-svg" src="./assets/images/minus.svg" />
                 </ghs-pointer-input>
                 @if (!!entity) {
@@ -982,7 +1065,13 @@
                 }
                 <img src="./assets/images/status/health.svg" [ghs-tooltip]="'game.maxHealth'" />
                 <span class="badge badge-right health-count" [value-sign]="maxHealth" [hideEmpty]="true"></span>
-                <ghs-pointer-input class="button" tabclick (singleClick)="healthHelper.changeMaxHealth(1)" [repeat]="true">
+                <ghs-pointer-input
+                  class="button"
+                  tabclick
+                  [class.lockout]="locked('maxHealth') || figureLocked('health')"
+                  (singleClick)="healthHelper.changeMaxHealth(1)"
+                  [repeat]="true"
+                >
                   <img class="ghs-svg" src="./assets/images/plus.svg" />
                 </ghs-pointer-input>
               </span>
@@ -1034,6 +1123,7 @@
                     class="summon"
                     [ngClass]="{ active: monsterEntity.summon === SummonState.true, new: monsterEntity.summon === SummonState.new }"
                     tabclick
+                    [class.lockout]="locked('summon')"
                     (click)="monsterHelper.toggleSummon()"
                   >
                     <img [src]="'./assets/images/summons/' + monster.summonColor + '.png'" />
@@ -1050,6 +1140,7 @@
                       fh: summon.color === SummonColor.fh
                     }"
                     tabclick
+                    [class.lockout]="locked('state')"
                     (click)="characterHelper.toggleSummonStatus()"
                   >
                     @if (summon.color !== SummonColor.fh) {
@@ -1068,6 +1159,7 @@
                     <a
                       class="item"
                       [ngClass]="{ active: characterMarkerToAdd.includes(marker) }"
+                      [class.lockout]="locked('markers')"
                       (click)="markerHelper.toggleMarker(marker)"
                     >
                       <span class="marker">
@@ -1082,7 +1174,7 @@
 
           <!-- MONSTER TYPE -->
           @if (!!figure && gameManager.isMonster(figure)) {
-            <span class="toggle-type" tabclick (click)="monsterHelper.toggleType()">
+            <span class="toggle-type" tabclick [class.lockout]="locked('type')" (click)="monsterHelper.toggleType()">
               <span [ghs-label]="'%game.monsterType.normal%'"></span>
               <img class="ghs-svg" src="./assets/images/switch.svg" />
               <span [ghs-label]="'%game.monsterType.elite%'"></span>
@@ -1111,7 +1203,12 @@
               <span class="text-white" [ghs-label]="'%game.card.round%'"></span>
             </span>
             <span class="item">
-              <ghs-pointer-input class="button" tabclick (singleClick)="shieldRetaliateHelper.changeShield(-1)">
+              <ghs-pointer-input
+                class="button"
+                tabclick
+                [class.lockout]="locked('extraActions')"
+                (singleClick)="shieldRetaliateHelper.changeShield(-1)"
+              >
                 <img class="ghs-svg" src="./assets/images/minus.svg" />
               </ghs-pointer-input>
             </span>
@@ -1119,19 +1216,30 @@
               <ghs-action [action]="entityShield" [style]="'fh'"></ghs-action>
             </span>
             <span class="item">
-              <ghs-pointer-input class="button" tabclick (singleClick)="shieldRetaliateHelper.changeShield(1)">
+              <ghs-pointer-input
+                class="button"
+                tabclick
+                [class.lockout]="locked('extraActions')"
+                (singleClick)="shieldRetaliateHelper.changeShield(1)"
+              >
                 <img class="ghs-svg" src="./assets/images/plus.svg" />
               </ghs-pointer-input>
             </span>
             @for (realiate of entityRetaliate | trackUUID; track realiate._trackUUID; let i = $index) {
               <span class="item column">
-                <ghs-pointer-input class="button" tabclick (singleClick)="shieldRetaliateHelper.changeRetaliate(i, -1, 0)">
+                <ghs-pointer-input
+                  class="button"
+                  tabclick
+                  [class.lockout]="locked('extraActions')"
+                  (singleClick)="shieldRetaliateHelper.changeRetaliate(i, -1, 0)"
+                >
                   <img class="ghs-svg" src="./assets/images/minus.svg" />
                 </ghs-pointer-input>
                 <ghs-pointer-input
                   class="button small"
                   [ngClass]="{ disabled: entityRetaliateRange[i].value === 1 }"
                   tabclick
+                  [class.lockout]="locked('extraActions')"
                   (singleClick)="shieldRetaliateHelper.changeRetaliate(i, 0, -1)"
                 >
                   <img class="ghs-svg" src="./assets/images/minus.svg" />
@@ -1142,18 +1250,21 @@
                   class="remove-retaliate"
                   [action]="realiate"
                   [style]="'fh'"
+                  [class.lockout]="locked('extraActions')"
                   (click)="shieldRetaliateHelper.changeRetaliate(i, 0, 0, true)"
                 ></ghs-action>
                 <ghs-action
                   class="remove-retaliate"
                   [action]="entityRetaliateRange[i]"
                   [style]="'fh'"
+                  [class.lockout]="locked('extraActions')"
                   (click)="shieldRetaliateHelper.changeRetaliate(i, 0, 0, true)"
                 ></ghs-action>
                 @if (i === entityRetaliate.length - 1 && realiate.value) {
                   <ghs-pointer-input
                     class="button add-retaliate"
                     tabclick
+                    [class.lockout]="locked('extraActions')"
                     (singleClick)="shieldRetaliateHelper.changeRetaliate(entityRetaliate.length, 1, 0)"
                   >
                     <img class="ghs-svg" src="./assets/images/select-arrow.svg" />
@@ -1161,16 +1272,31 @@
                 }
               </span>
               <span class="item column">
-                <ghs-pointer-input class="button" tabclick (singleClick)="shieldRetaliateHelper.changeRetaliate(i, 1, 0)">
+                <ghs-pointer-input
+                  class="button"
+                  tabclick
+                  [class.lockout]="locked('extraActions')"
+                  (singleClick)="shieldRetaliateHelper.changeRetaliate(i, 1, 0)"
+                >
                   <img class="ghs-svg" src="./assets/images/plus.svg" />
                 </ghs-pointer-input>
-                <ghs-pointer-input class="button small" tabclick (singleClick)="shieldRetaliateHelper.changeRetaliate(i, 0, 1)">
+                <ghs-pointer-input
+                  class="button small"
+                  tabclick
+                  [class.lockout]="locked('extraActions')"
+                  (singleClick)="shieldRetaliateHelper.changeRetaliate(i, 0, 1)"
+                >
                   <img class="ghs-svg" src="./assets/images/plus.svg" />
                 </ghs-pointer-input>
               </span>
             }
             @if (taunt) {
-              <span class="item taunt" [ngClass]="{ active: entityTaunt }" (click)="shieldRetaliateHelper.toggleTaunt(false)">
+              <span
+                class="item taunt"
+                [ngClass]="{ active: entityTaunt }"
+                [class.lockout]="locked('extraActions')"
+                (click)="shieldRetaliateHelper.toggleTaunt(false)"
+              >
                 <ghs-action [action]="tauntAction" [style]="'fh'"></ghs-action>
               </span>
             }
@@ -1179,7 +1305,12 @@
               <span class="text-white" [ghs-label]="'%game.card.persistent%'"></span>
             </span>
             <span class="item">
-              <ghs-pointer-input class="button" tabclick (singleClick)="shieldRetaliateHelper.changeShieldPersistent(-1)">
+              <ghs-pointer-input
+                class="button"
+                tabclick
+                [class.lockout]="locked('extraActionsPersistent')"
+                (singleClick)="shieldRetaliateHelper.changeShieldPersistent(-1)"
+              >
                 <img class="ghs-svg" src="./assets/images/minus.svg" />
               </ghs-pointer-input>
             </span>
@@ -1187,19 +1318,30 @@
               <ghs-action [action]="entityShieldPersistent" [style]="'fh'"></ghs-action>
             </span>
             <span class="item">
-              <ghs-pointer-input class="button" tabclick (singleClick)="shieldRetaliateHelper.changeShieldPersistent(1)">
+              <ghs-pointer-input
+                class="button"
+                tabclick
+                [class.lockout]="locked('extraActionsPersistent')"
+                (singleClick)="shieldRetaliateHelper.changeShieldPersistent(1)"
+              >
                 <img class="ghs-svg" src="./assets/images/plus.svg" />
               </ghs-pointer-input>
             </span>
             @for (realiatePermanent of entityRetaliatePersistent | trackUUID; track realiatePermanent._trackUUID; let i = $index) {
               <span class="item column">
-                <ghs-pointer-input class="button" tabclick (singleClick)="shieldRetaliateHelper.changeRetaliatePersistent(i, -1, 0)">
+                <ghs-pointer-input
+                  class="button"
+                  tabclick
+                  [class.lockout]="locked('extraActionsPersistent')"
+                  (singleClick)="shieldRetaliateHelper.changeRetaliatePersistent(i, -1, 0)"
+                >
                   <img class="ghs-svg" src="./assets/images/minus.svg" />
                 </ghs-pointer-input>
                 <ghs-pointer-input
                   class="button small"
                   [ngClass]="{ disabled: entityRetaliateRangePersistent[i].value === 1 }"
                   tabclick
+                  [class.lockout]="locked('extraActionsPersistent')"
                   (singleClick)="shieldRetaliateHelper.changeRetaliatePersistent(i, 0, -1)"
                 >
                   <img class="ghs-svg" src="./assets/images/minus.svg" />
@@ -1210,18 +1352,21 @@
                   class="remove-retaliate"
                   [action]="realiatePermanent"
                   [style]="'fh'"
+                  [class.lockout]="locked('extraActionsPersistent')"
                   (click)="shieldRetaliateHelper.changeRetaliatePersistent(i, 0, 0, true)"
                 ></ghs-action>
                 <ghs-action
                   class="remove-retaliate"
                   [action]="entityRetaliateRangePersistent[i]"
                   [style]="'fh'"
+                  [class.lockout]="locked('extraActionsPersistent')"
                   (click)="shieldRetaliateHelper.changeRetaliatePersistent(i, 0, 0, true)"
                 ></ghs-action>
                 @if (i === entityRetaliatePersistent.length - 1 && realiatePermanent.value) {
                   <ghs-pointer-input
                     class="button add-retaliate"
                     tabclick
+                    [class.lockout]="locked('extraActionsPersistent')"
                     (singleClick)="shieldRetaliateHelper.changeRetaliatePersistent(entityRetaliatePersistent.length, 1, 0)"
                   >
                     <img class="ghs-svg" src="./assets/images/select-arrow.svg" />
@@ -1229,16 +1374,31 @@
                 }
               </span>
               <span class="item column">
-                <ghs-pointer-input class="button" tabclick (singleClick)="shieldRetaliateHelper.changeRetaliatePersistent(i, 1, 0)">
+                <ghs-pointer-input
+                  class="button"
+                  tabclick
+                  [class.lockout]="locked('extraActionsPersistent')"
+                  (singleClick)="shieldRetaliateHelper.changeRetaliatePersistent(i, 1, 0)"
+                >
                   <img class="ghs-svg" src="./assets/images/plus.svg" />
                 </ghs-pointer-input>
-                <ghs-pointer-input class="button small" tabclick (singleClick)="shieldRetaliateHelper.changeRetaliatePersistent(i, 0, 1)">
+                <ghs-pointer-input
+                  class="button small"
+                  tabclick
+                  [class.lockout]="locked('extraActionsPersistent')"
+                  (singleClick)="shieldRetaliateHelper.changeRetaliatePersistent(i, 0, 1)"
+                >
                   <img class="ghs-svg" src="./assets/images/plus.svg" />
                 </ghs-pointer-input>
               </span>
             }
             @if (taunt) {
-              <span class="item taunt" [ngClass]="{ active: entityTauntPersistent }" (click)="shieldRetaliateHelper.toggleTaunt(true)">
+              <span
+                class="item taunt"
+                [ngClass]="{ active: entityTauntPersistent }"
+                [class.lockout]="locked('extraActionsPersistent')"
+                (click)="shieldRetaliateHelper.toggleTaunt(true)"
+              >
                 <ghs-action [action]="tauntAction" [style]="'fh'"></ghs-action>
               </span>
             }
@@ -1587,6 +1747,7 @@
           @for (identity of [] | ghsRange: identities.length; track identity) {
             <a
               class="item"
+              [class.lockout]="locked('identity')"
               (click)="characterHelper.setIdentity(identity)"
               [ghs-tooltip]="'data.character.' + character.edition + '.' + character.name + '.' + identities[identity]"
               [ngClass]="{ deactivated: character.identity === identity }"
@@ -1628,10 +1789,21 @@
     @if (!!figure && gameManager.isObjectiveContainer(figure)) {
       @let objective = gameManager.toObjectiveContainer(figure);
       <div class="objective-container" [ngClass]="{ column: objectiveOnly || !objective.escort }">
-        <input type="text" class="title" [value]="objective.title || ''" (change)="objectiveTitle = $any($event.target).value" />
+        <input
+          type="text"
+          class="title"
+          [value]="objective.title || ''"
+          [class.lockout]="figureLocked('title')"
+          (change)="objectiveTitle = $any($event.target).value"
+        />
         <div class="decks">
           @for (deck of amDecks; track deck) {
-            <span class="deck" [ngClass]="{ active: objective.amDeck === deck }" (click)="objectiveHelper.toggleAMDeck(deck)">
+            <span
+              class="deck"
+              [ngClass]="{ active: objective.amDeck === deck }"
+              [class.lockout]="figureLocked('amDeck')"
+              (click)="objectiveHelper.toggleAMDeck(deck)"
+            >
               @if (deck === 'M') {
                 m
               }
@@ -1644,7 +1816,11 @@
             </span>
           }
           @if (objective.amDeck && amDecks.indexOf(objective.amDeck || '') === -1) {
-            <span class="deck active warning" (click)="objectiveHelper.toggleAMDeck(objective.amDeck || '')">
+            <span
+              class="deck active warning"
+              [class.lockout]="figureLocked('amDeck')"
+              (click)="objectiveHelper.toggleAMDeck(objective.amDeck || '')"
+            >
               <img [src]="gameManager.characterManager.characterIcon(objective.amDeck || '')" />
             </span>
           }

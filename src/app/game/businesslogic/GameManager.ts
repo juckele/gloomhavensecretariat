@@ -22,6 +22,7 @@ import { HistoryManager } from 'src/app/game/businesslogic/HistoryManager';
 import { ImbuementManager } from 'src/app/game/businesslogic/ImbuementManager';
 import { ItemManager } from 'src/app/game/businesslogic/ItemManager';
 import { LevelManager } from 'src/app/game/businesslogic/LevelManager';
+import { LockoutManager } from 'src/app/game/businesslogic/LockoutManager';
 import { LootManager } from 'src/app/game/businesslogic/LootManager';
 import { settingsManager, storageManager } from 'src/app/game/businesslogic/Managers';
 import { MonsterAbilityManager } from 'src/app/game/businesslogic/MonsterAbilityManager';
@@ -73,6 +74,7 @@ export class GameManager {
   serverSyncManager: ServerSyncManager;
   patchSyncManager: PatchSyncManager;
   historyManager: HistoryManager;
+  lockoutManager: LockoutManager;
   entityManager: EntityManager;
   conditionManager: ConditionManager;
   characterManager: CharacterManager;
@@ -131,6 +133,7 @@ export class GameManager {
     this.serverSyncManager = new ServerSyncManager(this.game);
     this.patchSyncManager = new PatchSyncManager(this.game);
     this.historyManager = new HistoryManager(this.game);
+    this.lockoutManager = new LockoutManager(this.game);
     this.entityManager = new EntityManager(this.game);
     this.conditionManager = new ConditionManager(this.game);
     this.characterManager = new CharacterManager(this.game);

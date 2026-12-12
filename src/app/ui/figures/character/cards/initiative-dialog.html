@@ -26,7 +26,7 @@
     <span [ghs-label]="'game.figure.setInitiative'"></span>
   </div>
 
-  <div class="number-container">
+  <div class="number-container" [ngClass]="{ lockout: locked() }">
     <span></span>
     <span class="value">{{ value }}</span>
     <span></span>

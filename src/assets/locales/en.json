@@ -3249,6 +3249,10 @@
       "": "Initiative set dialog",
       "hint": "Show a dialog to start next round when all initiatives are set."
     },
+    "inputLockout": {
+      "": "Lockout after another player's change (ms)",
+      "hint": "Buttons for what another player just changed stay disabled this long, so a tap meant for the old value doesn't change the new one. 0 turns this off."
+    },
     "interactiveAbilities": {
       "": "Interactive Abilities",
       "hint": "Apply certain highlighted abilities, such as summons or elemental actions, directly by clicking on the appropriate area of the ability card."

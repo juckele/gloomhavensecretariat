@@ -6,7 +6,8 @@
           <ghs-pointer-input
             class="button"
             [ngClass]="{
-              disabled: isDisabled(condition) || (!condition.types.includes(ConditionType.stack) && getValue(condition) <= 1)
+              disabled: isDisabled(condition) || (!condition.types.includes(ConditionType.stack) && getValue(condition) <= 1),
+              lockout: locked(condition)
             }"
             tabclick
             (singleClick)="dec(condition)"
@@ -17,7 +18,7 @@
           <ng-container *ngTemplateOutlet="conditionItem; context: { $implicit: condition }"></ng-container>
           <ghs-pointer-input
             class="button"
-            [ngClass]="{ disabled: isDisabled(condition) }"
+            [ngClass]="{ disabled: isDisabled(condition), lockout: locked(condition) }"
             tabclick
             (singleClick)="inc(condition)"
             [repeat]="true"
@@ -34,7 +35,7 @@
     }
 
     <ng-template #conditionItem let-condition>
-      <a class="item" [ngClass]="{ disabled: isDisabled(condition) }">
+      <a class="item" [ngClass]="{ disabled: isDisabled(condition), lockout: locked(condition) }">
         <span
           class="condition"
           tabclick

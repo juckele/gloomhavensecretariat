@@ -486,6 +486,24 @@ export class EntitiesMenuDialogComponent {
     }
   }
 
+  /** another player just changed one of these fields of an entity this window edits */
+  locked(...fields: string[]): boolean {
+    return this.applicableEntities.some((entity) => gameManager.lockoutManager.valueLocked(entity, undefined, ...fields));
+  }
+
+  /** another player just changed one of these fields of the figure this window edits */
+  figureLocked(...fields: string[]): boolean {
+    return !!this.figure && gameManager.lockoutManager.valueLocked(this.figure, this.figure, ...fields);
+  }
+
+  /** another player just changed an attack modifier deck this window adds cards to */
+  deckLocked(): boolean {
+    return this.applicableEntities.some((entity) => {
+      const figure = gameManager.lockoutManager.figureOf(entity);
+      return !!figure && gameManager.lockoutManager.attackModifierDeckLocked(gameManager.attackModifierManager.byFigure(figure));
+    });
+  }
+
   before(info: string, ...values: (string | number | boolean)[]) {
     gameManager.entityManager.beforeEntities(this.entity, this.figure, this.entities, info, ...values);
   }
@@ -535,7 +553,7 @@ export class EntitiesMenuDialogComponent {
           event.preventDefault();
           event.stopPropagation();
         } else if (this.entity instanceof Character && !event.ctrlKey && event.key.toLowerCase() === 'x') {
-          if (this.entity.experience + this.experience > 0) {
+          if (!this.locked('experience') && this.entity.experience + this.experience > 0) {
             this.experience += event.shiftKey ? -1 : 1;
           }
           event.preventDefault();
@@ -547,15 +565,16 @@ export class EntitiesMenuDialogComponent {
           !event.ctrlKey &&
           event.key.toLowerCase() === 'l'
         ) {
-          if (this.entity.loot + this.loot > 0) {
+          if (!this.locked('loot') && this.entity.loot + this.loot > 0) {
             this.loot += event.shiftKey ? -1 : 1;
           }
           event.preventDefault();
           event.stopPropagation();
         } else if (!event.ctrlKey && event.key.toLowerCase() === 'b') {
           if (
-            (!event.shiftKey && this.canIncreaseDeckCondition(ConditionName.bless, this.bless)) ||
-            (event.shiftKey && (this.blessMin < 0 || this.blessMin + this.bless > 0))
+            !this.deckLocked() &&
+            ((!event.shiftKey && this.canIncreaseDeckCondition(ConditionName.bless, this.bless)) ||
+              (event.shiftKey && (this.blessMin < 0 || this.blessMin + this.bless > 0)))
           ) {
             this.bless += event.shiftKey ? -1 : 1;
           }
@@ -563,8 +582,9 @@ export class EntitiesMenuDialogComponent {
           event.stopPropagation();
         } else if (!event.ctrlKey && event.key.toLowerCase() === 'c') {
           if (
-            (!event.shiftKey && this.canIncreaseDeckCondition(ConditionName.curse, this.curse)) ||
-            (event.shiftKey && (this.curseMin < 0 || this.curseMin + this.curse > 0))
+            !this.deckLocked() &&
+            ((!event.shiftKey && this.canIncreaseDeckCondition(ConditionName.curse, this.curse)) ||
+              (event.shiftKey && (this.curseMin < 0 || this.curseMin + this.curse > 0)))
           ) {
             this.curse += event.shiftKey ? -1 : 1;
           }

@@ -175,9 +175,16 @@ export class LootDeckComponent extends DeckDrawDirective implements OnInit, OnCh
     }
   }
 
+  /** another player just drew from or shuffled this deck */
+  locked(): boolean {
+    return !this.standalone() && gameManager.lockoutManager.lootDeckLocked(this.deck);
+  }
+
   draw(event: any, forceDraw: boolean = false) {
     if (this.compact && this.fullscreen() && !forceDraw) {
       this.openFullscreen(event);
+    } else if (this.locked()) {
+      return;
     } else if (!this.disabled && this.deck.cards.length > 0) {
       if (!this.drawTimeout && this.deck.current + 1 < this.deck.cards.length - (this.queue === 0 ? 0 : 1)) {
         const activeCharacter = gameManager.game.figures.find((figure) => figure instanceof Character && figure.active);

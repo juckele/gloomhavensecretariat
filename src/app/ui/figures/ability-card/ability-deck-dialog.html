@@ -15,6 +15,7 @@
     ></a>
     <a
       ghs-pointer-input
+      [ngClass]="{ lockout: locked() }"
       (singleClick)="shuffle()"
       (doubleClick)="shuffle(true)"
       [ghs-tooltip]="'game.cards.shuffle.upcomingHint'"
@@ -24,7 +25,7 @@
     <label><input type="checkbox" (click)="toggleEdit()" [checked]="edit" /><span [ghs-label]="'game.cards.edit'"></span></label>
     <div class="insert-menu">
       @if (edit || bottomActions) {
-        <a (click)="draw()"><span [ghs-label]="'game.cards.drawAnother'"></span></a>
+        <a (click)="draw()" [ngClass]="{ lockout: locked() }"><span [ghs-label]="'game.cards.drawAnother'"></span></a>
       }
       @if (edit) {
         <a (click)="restoreDefault()"><span [ghs-label]="'game.cards.restore'"></span></a>

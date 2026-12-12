@@ -94,7 +94,15 @@ export class AbilityDeckDialogComponent implements OnInit {
     return gameManager.editionManager.abilityCards(this.monster).indexOf(abilityCard);
   }
 
+  /** another player just drew from or shuffled this deck */
+  locked(): boolean {
+    return gameManager.lockoutManager.abilityDeckLocked(this.monster);
+  }
+
   shuffle(upcoming: boolean = false) {
+    if (this.locked()) {
+      return;
+    }
     gameManager.stateManager.before('shuffleAbilityDeck' + (upcoming ? 'Upcoming' : ''), 'data.monster.' + this.monster.name);
     gameManager.monsterAbilityManager.shuffleAbilities(this.monster, upcoming);
     gameManager.roundManager.sortFigures();
@@ -104,6 +112,9 @@ export class AbilityDeckDialogComponent implements OnInit {
   }
 
   draw() {
+    if (this.locked()) {
+      return;
+    }
     gameManager.stateManager.before('drawAbility', 'data.monster.' + this.monster.name);
     gameManager.monsterAbilityManager.drawAbility(this.monster);
     gameManager.roundManager.sortFigures();

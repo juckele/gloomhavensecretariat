@@ -1,5 +1,6 @@
 import { commandManager, gameManager, labelManager, settingsManager, storageManager } from 'src/app/game/businesslogic/Managers';
 import { createTestCharacter, resetTestGame } from 'src/app/game/commands/commandsTestHelpers';
+import { ElementState } from 'src/app/game/model/data/Element';
 import { DATA_VERSION } from 'src/app/game/model/DataVersion';
 import { Game, GameModel } from 'src/app/game/model/Game';
 import { Permissions } from 'src/app/game/model/Permissions';
@@ -352,5 +353,69 @@ describe('ServerSyncManager rejected updates', () => {
 
     expect(gameManager.game.round).toBe(1);
     expect(sent.map((message) => message.type)).toEqual(['game']);
+  });
+});
+
+describe('ServerSyncManager input lockouts', () => {
+  const serverSyncManager = gameManager.serverSyncManager;
+
+  function serverGame(revision: number, change: (model: GameModel) => void = () => {}): GameModel {
+    const model = JSON.parse(JSON.stringify(gameManager.game.toModel()));
+    model.revision = revision;
+    change(model);
+    return model;
+  }
+
+  beforeEach(() => {
+    vi.spyOn(storageManager, 'writeGameModel').mockResolvedValue(undefined);
+    vi.spyOn(storageManager, 'writeArray').mockResolvedValue(undefined);
+    vi.spyOn(storageManager, 'addBackup').mockImplementation(() => undefined as any);
+    vi.spyOn(gameManager, 'triggerUiChange').mockImplementation(() => undefined);
+    vi.spyOn(gameManager.historyManager, 'addServerLog').mockImplementation(() => undefined);
+    vi.spyOn(gameManager.stateManager, 'saveStorage').mockResolvedValue(undefined);
+    gameManager.game.fromModel(new Game().toModel(), true);
+    gameManager.game.revision = 1;
+    gameManager.stateManager.undos = [];
+    gameManager.stateManager.redos = [];
+    serverSyncManager.automaticTheme = false;
+    settingsManager.settings.inputLockout = 1000;
+    gameManager.lockoutManager.clear();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    gameManager.lockoutManager.clear();
+    document.body.className = '';
+  });
+
+  it("locks what another client's game changed and undo, but nothing else", () => {
+    const type = gameManager.game.elementBoard[0].type;
+    serverSyncManager.onMessage(
+      messageEvent({ type: 'game', payload: serverGame(2, (model) => (model.elementBoard[0].state = ElementState.strong)) })
+    );
+
+    expect(gameManager.lockoutManager.elementLocked(type)).toBe(true);
+    expect(gameManager.lockoutManager.elementLocked(gameManager.game.elementBoard[1].type)).toBe(false);
+    expect(gameManager.lockoutManager.undoLocked()).toBe(true);
+  });
+
+  it("locks what another client's undo changed", () => {
+    const type = gameManager.game.elementBoard[1].type;
+    serverSyncManager.onMessage(
+      messageEvent({
+        type: 'game-undo',
+        payload: serverGame(2, (model) => (model.elementBoard[1].state = ElementState.strong)),
+        revision: 0
+      })
+    );
+
+    expect(gameManager.lockoutManager.elementLocked(type)).toBe(true);
+    expect(gameManager.lockoutManager.undoLocked()).toBe(true);
+  });
+
+  it('locks nothing when the game and its revision are the same', () => {
+    serverSyncManager.onMessage(messageEvent({ type: 'game', payload: serverGame(1) }));
+
+    expect(gameManager.lockoutManager.undoLocked()).toBe(false);
   });
 });
