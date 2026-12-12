@@ -381,10 +381,10 @@
               </span>
               <span class="item" [ghs-tooltip]="'game.health'">
                 @if (!!entity && (!settingsManager.settings.damageHP || trackDamage)) {
-                  <span class="badge badge-left">{{ entity.health + health | ghsMinZero }}</span>
+                  <span class="badge badge-left" [class.lockout-changed]="locked('health')">{{ entity.health + health | ghsMinZero }}</span>
                 }
                 @if (!!entity && settingsManager.settings.damageHP && !trackDamage) {
-                  <span class="badge badge-left">{{ entity.health - health | ghsMinZero }}</span>
+                  <span class="badge badge-left" [class.lockout-changed]="locked('health')">{{ entity.health - health | ghsMinZero }}</span>
                 }
                 <img
                   [ngClass]="{ damage: trackDamage || settingsManager.settings.damageHP }"
@@ -520,7 +520,7 @@
               </ghs-pointer-input>
             </span>
             <span class="item" [ghs-tooltip]="'game.experience'">
-              <span class="badge badge-left">{{ character.experience + experience }}</span>
+              <span class="badge badge-left" [class.lockout-changed]="locked('experience')">{{ character.experience + experience }}</span>
               <img src="./assets/images/status/experience.svg" />
               <span class="badge badge-right" [value-sign]="experience" [hideEmpty]="true"></span>
             </span>
@@ -555,7 +555,7 @@
                 </ghs-pointer-input>
               </span>
               <span class="item" [ghs-tooltip]="'game.loot'">
-                <span class="badge badge-left">{{ character.loot + loot }}</span>
+                <span class="badge badge-left" [class.lockout-changed]="locked('loot')">{{ character.loot + loot }}</span>
                 <img src="./assets/images/status/loot.svg" />
                 <span class="badge badge-right" [value-sign]="loot" [hideEmpty]="true"></span>
               </span>

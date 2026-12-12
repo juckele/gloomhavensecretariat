@@ -31,6 +31,7 @@ test("another player's element change locks that element, not the others", async
   const arrived = Date.now();
   await a.releaseIncoming();
   await expect(fire, 'fire shows as locked').toHaveClass(/lockout/, { timeout: 200 });
+  await expect(fire, 'fire is highlighted as just changed').toHaveClass(/lockout-changed/);
   await expect(ice, 'ice stays live').not.toHaveClass(/lockout/);
   const before = await elements();
   const sent = a.sentGames();
@@ -71,12 +72,14 @@ test("another player's health change locks health in an open figure window, with
   await a.releaseIncoming();
   await expect(minus, 'the health button shows as locked').toHaveClass(/lockout/, { timeout: 200 });
   await expect(shown, 'the window shows the new value').toHaveText(String(spellweaver - 3));
+  await expect(shown, 'the new value is highlighted as just changed').toHaveClass(/lockout-changed/);
   await minus.click({ force: true });
   expect(Date.now() - arrived, 'precondition: the harness tapped inside the window').toBeLessThan(LOCKOUT);
   await a.page.waitForTimeout(300);
   await expect(shown, 'the tap inside the window changed nothing').toHaveText(String(spellweaver - 3));
 
   await expect(minus, 'health unlocks after the window').not.toHaveClass(/lockout/, { timeout: LOCKOUT + 500 });
+  await expect(shown, 'the highlight ends with the lockout').not.toHaveClass(/lockout-changed/);
   await minus.click();
   await expect(shown).toHaveText(String(spellweaver - 4));
   const sent = a.sentGames();

@@ -58,7 +58,13 @@
         </span>
       }
 
-      <span class="health" [ghs-label]="'game.health'" [ghs-label-attribute]="'title'" [ngClass]="healthClasses">
+      <span
+        class="health"
+        [class.lockout-changed]="healthChanged()"
+        [ghs-label]="'game.health'"
+        [ghs-label-attribute]="'title'"
+        [ngClass]="healthClasses"
+      >
         @if (maxHp && !settingsManager.settings.damageHP) {
           <span>
             {{ entityHealth + health | ghsMinZero }}

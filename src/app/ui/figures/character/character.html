@@ -213,6 +213,7 @@
             @if (!settingsManager.settings.hideCharacterHP) {
               <div
                 class="health"
+                [class.lockout-changed]="healthChanged()"
                 [ghs-label]="'game.health'"
                 [ghs-label-attribute]="'title'"
                 ghs-pointer-input
@@ -449,7 +450,7 @@
         @if (!bb && !settingsManager.settings.hideCharacterXP) {
           <span
             class="experience"
-            [ngClass]="{ lockout: experienceLocked() }"
+            [ngClass]="{ lockout: experienceLocked(), 'lockout-changed': experienceLocked() }"
             [ghs-label]="'game.experience'"
             [ghs-label-attribute]="'title'"
             ghs-pointer-input
