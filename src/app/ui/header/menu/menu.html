@@ -15,9 +15,10 @@
               disabled:
                 !gameManager.stateManager.undoPermission ||
                 (undoOffset && gameManager.stateManager.gameOffsetWarning) ||
-                gameManager.stateManager.undos.length === 0
+                gameManager.stateManager.undos.length === 0 ||
+                gameManager.lockoutManager.undoLocked()
             }"
-            (click)="gameManager.stateManager.undo()"
+            (click)="undo()"
           >
             <span class="undo-text">
               <span [ghs-label]="'state.undo'"></span>
@@ -37,8 +38,13 @@
           <a
             tabclick
             class="state redo"
-            [ngClass]="{ disabled: !gameManager.stateManager.redoPermission || gameManager.stateManager.redos.length === 0 }"
-            (click)="gameManager.stateManager.redo()"
+            [ngClass]="{
+              disabled:
+                !gameManager.stateManager.redoPermission ||
+                gameManager.stateManager.redos.length === 0 ||
+                gameManager.lockoutManager.undoLocked()
+            }"
+            (click)="redo()"
           >
             <span [ghs-label]="'state.redo'"></span>
             @if (redoInfo.length > 0) {

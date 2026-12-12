@@ -205,10 +205,24 @@ export class CharacterComponent implements OnInit {
     this.cdr.markForCheck();
   }
 
+  /** another player just changed this character's initiative */
+  initiativeLocked(): boolean {
+    return gameManager.lockoutManager.valueLocked(this.character, this.character, 'initiative');
+  }
+
+  /** another player just changed this character's experience */
+  experienceLocked(): boolean {
+    return gameManager.lockoutManager.valueLocked(this.character, this.character, 'experience');
+  }
+
   dragInitiativeEnd(value: number) {
     value = gameManager.roundManager.clampInitiative(value);
 
-    if (this.character.initiative !== value && gameManager.roundManager.canSetInitiative(this.character, value)) {
+    if (
+      this.character.initiative !== value &&
+      !this.initiativeLocked() &&
+      gameManager.roundManager.canSetInitiative(this.character, value)
+    ) {
       gameManager.entityManager.before(this.character, this.character, 'setInitiative', value);
       gameManager.roundManager.setInitiative(this.character, value);
       gameManager.stateManager.after();
@@ -266,7 +280,9 @@ export class CharacterComponent implements OnInit {
   }
 
   initiativeDoubleClick(event: any) {
-    if (
+    if (this.initiativeLocked()) {
+      return;
+    } else if (
       this.character.active &&
       this.character.summons
         .filter((summon) => gameManager.entityManager.isAlive(summon) && summon.state !== SummonState.new)
@@ -304,7 +320,9 @@ export class CharacterComponent implements OnInit {
   }
 
   dragXpEnd() {
-    if (this.experience !== 0) {
+    if (this.experienceLocked()) {
+      this.experience = 0;
+    } else if (this.experience !== 0) {
       gameManager.entityManager.before(this.character, this.character, 'changeXP', ghsValueSign(this.experience));
       gameManager.characterManager.changeExperience(this.character, this.experience);
       this.experience = 0;
@@ -314,7 +332,7 @@ export class CharacterComponent implements OnInit {
 
   addExperience(value: number) {
     this.experience = value;
-    if (this.character.experience + this.experience >= 0) {
+    if (!this.experienceLocked() && this.character.experience + this.experience >= 0) {
       gameManager.entityManager.before(this.character, this.character, 'changeXP', ghsValueSign(this.experience));
       gameManager.characterManager.changeExperience(this.character, this.experience);
       gameManager.stateManager.after();

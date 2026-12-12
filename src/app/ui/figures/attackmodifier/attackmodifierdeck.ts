@@ -220,9 +220,16 @@ export class AttackModifierDeckComponent extends DeckDrawDirective implements On
     this.deckLength = this.deck.cards.length;
   }
 
+  /** another player just drew from or shuffled this deck */
+  locked(): boolean {
+    return !this.standalone() && gameManager.lockoutManager.attackModifierDeckLocked(this.deck, this.townGuard());
+  }
+
   draw(event: any, state: 'advantage' | 'disadvantage' | undefined = undefined) {
     if (this.compact && this.fullscreen()) {
       this.openFullscreen(event);
+    } else if (this.locked()) {
+      return;
     } else if (!this.disabled) {
       if (!this.drawTimeout && this.deck.current < this.deck.cards.length - (this.queue === 0 ? 0 : 1)) {
         this.delayedDraw(() => {

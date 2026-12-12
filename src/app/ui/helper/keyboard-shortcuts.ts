@@ -161,13 +161,17 @@ export class KeyboardShortcuts implements OnInit {
           !event.shiftKey &&
           event.key.toLowerCase() === 'z'
         ) {
-          gameManager.stateManager.undo();
+          if (!gameManager.lockoutManager.undoLocked()) {
+            gameManager.stateManager.undo();
+          }
           event.preventDefault();
         } else if (
           ((!this.dialogOpen || allowed.includes('undo')) && ctrlOrMeta && !event.altKey && !event.shiftKey && event.key === 'y') ||
           (ctrlOrMeta && event.shiftKey && event.key.toLowerCase() === 'z')
         ) {
-          gameManager.stateManager.redo();
+          if (!gameManager.lockoutManager.undoLocked()) {
+            gameManager.stateManager.redo();
+          }
           event.preventDefault();
         } else if (
           (!this.dialogOpen || allowed.includes('zoom')) &&
@@ -411,10 +415,12 @@ export class KeyboardShortcuts implements OnInit {
         ) {
           const index: number = +event.key - 1;
           const element = gameManager.game.elementBoard[index];
-          const elementState = gameManager.elementManager.nextElementState(element, false, true);
-          gameManager.stateManager.before('updateElement', 'game.element.' + element.type, 'game.element.state.' + elementState);
-          gameManager.elementManager.applyElementState(element, elementState);
-          gameManager.stateManager.after();
+          if (!gameManager.lockoutManager.elementLocked(element.type)) {
+            const elementState = gameManager.elementManager.nextElementState(element, false, true);
+            gameManager.stateManager.before('updateElement', 'game.element.' + element.type, 'game.element.state.' + elementState);
+            gameManager.elementManager.applyElementState(element, elementState);
+            gameManager.stateManager.after();
+          }
           event.preventDefault();
         } else if (
           (!this.dialogOpen || allowed.includes('absent')) &&

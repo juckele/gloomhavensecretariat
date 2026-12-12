@@ -195,7 +195,15 @@ export class LootDeckDialogComponent implements OnInit {
     this.update();
   }
 
+  /** another player just drew from or shuffled this deck */
+  locked(): boolean {
+    return gameManager.lockoutManager.lootDeckLocked(this.deck);
+  }
+
   shuffle(upcoming: boolean = false): void {
+    if (this.locked()) {
+      return;
+    }
     this.before.emit(new LootDeckChange(this.deck, 'lootDeckShuffle' + (upcoming ? 'Upcoming' : '')));
     gameManager.lootManager.shuffleDeck(this.deck, upcoming);
     gameManager.lootManager.dropUpcomingLootCards(this.deck);

@@ -67,7 +67,15 @@ export class CharacterInitiativeDialogComponent {
     }
   }
 
+  /** another player just set this initiative */
+  locked(): boolean {
+    return gameManager.lockoutManager.valueLocked(this.figure, this.figure, 'initiative');
+  }
+
   updateInitiative(initiative: number) {
+    if (this.locked()) {
+      return;
+    }
     const value = initiative > 0 && initiative < 100 ? initiative : 0;
     if (this.figure.initiative !== value && gameManager.roundManager.canSetInitiative(this.figure, value)) {
       gameManager.entityManager.before(this.character, this.figure, 'setInitiative', value);

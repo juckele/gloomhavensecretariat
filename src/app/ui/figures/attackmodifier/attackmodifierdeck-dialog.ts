@@ -173,7 +173,15 @@ export class AttackModifierDeckDialogComponent implements OnInit {
     this.bbDrawnIndex = Math.floor(this.deck.current / 3) * 3;
   }
 
+  /** another player just drew from or shuffled this deck */
+  locked(): boolean {
+    return gameManager.lockoutManager.attackModifierDeckLocked(this.deck, this.townGuard);
+  }
+
   shuffle(upcoming: boolean = false): void {
+    if (this.locked()) {
+      return;
+    }
     this.before.emit(new AttackModiferDeckChange(this.deck, 'shuffle' + (upcoming ? 'Upcoming' : '')));
     gameManager.attackModifierManager.shuffleModifiers(this.deck, upcoming);
     this.keepRevealed = [];

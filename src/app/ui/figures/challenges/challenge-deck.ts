@@ -117,9 +117,16 @@ export class ChallengeDeckComponent extends DeckDrawDirective implements OnInit,
     this.compact = this.deck.cards.length > 0 && ghsCompactPortrait();
   }
 
+  /** another player just drew from or shuffled this deck */
+  locked(): boolean {
+    return gameManager.lockoutManager.challengeDeckLocked(this.deck);
+  }
+
   draw(event: any) {
     if (this.compact && this.fullscreen()) {
       this.openFullscreen(event);
+    } else if (this.locked()) {
+      return;
     } else if (!this.drawDisabled && this.deck.cards.length > 0) {
       if (
         !this.drawTimeout &&

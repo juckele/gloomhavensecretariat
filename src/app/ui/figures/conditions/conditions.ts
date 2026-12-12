@@ -244,6 +244,16 @@ export class ConditionsComponent implements OnInit {
     return condition.types.includes(ConditionType.stack) || condition.types.includes(ConditionType.upgrade);
   }
 
+  /** another player just changed this condition, or the immunities when editing those, on an entity shown here */
+  locked(condition: Condition): boolean {
+    const entities = this.entity ? [this.entity] : this.entities || [];
+    return entities.some((entity) =>
+      this.immunityEnabled
+        ? gameManager.lockoutManager.valueLocked(entity, undefined, 'immunities')
+        : gameManager.lockoutManager.conditionLocked(entity, undefined, condition.name)
+    );
+  }
+
   isDisabled(condition: Condition): boolean {
     return (
       (!this.hasCondition(condition) &&
@@ -324,6 +334,9 @@ export class ConditionsComponent implements OnInit {
   }
 
   inc(condition: Condition) {
+    if (this.locked(condition)) {
+      return;
+    }
     condition.value = this.getValue(condition) + 1;
     this.checkUpdate(condition);
 
@@ -331,6 +344,9 @@ export class ConditionsComponent implements OnInit {
   }
 
   dec(condition: Condition) {
+    if (this.locked(condition)) {
+      return;
+    }
     condition.value = this.getValue(condition) - 1;
     if (condition.value < 1 && !condition.types.includes(ConditionType.stack)) {
       condition.value = 1;
@@ -360,6 +376,9 @@ export class ConditionsComponent implements OnInit {
   }
 
   toggleCondition(condition: Condition, permanent: boolean = false) {
+    if (this.locked(condition)) {
+      return;
+    }
     if (this.immunityEnabled && !permanent) {
       if (!this.immunities.includes(condition.name)) {
         this.immunities.push(condition.name);

@@ -10,11 +10,14 @@
           ></a>
         }
         @if (!edit) {
-          <a (click)="drawCard()" [ngClass]="{ disabled: drawDisabled }"><span [ghs-label]="'game.cards.draw'"></span></a>
+          <a (click)="drawCard()" [ngClass]="{ disabled: drawDisabled, lockout: locked() }"
+            ><span [ghs-label]="'game.cards.draw'"></span
+          ></a>
         }
         @if (edit) {
           <a
             ghs-pointer-input
+            [ngClass]="{ lockout: locked() }"
             (singleClick)="shuffle(true)"
             (doubleClick)="shuffle()"
             [ghs-tooltip]="'game.cards.shuffle.allHint'"

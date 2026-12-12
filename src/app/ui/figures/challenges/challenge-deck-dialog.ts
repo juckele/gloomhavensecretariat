@@ -95,7 +95,15 @@ export class ChallengeDeckDialogComponent implements OnInit {
     this.edit = !this.edit;
   }
 
+  /** another player just drew from or shuffled this deck */
+  locked(): boolean {
+    return gameManager.lockoutManager.challengeDeckLocked(this.deck);
+  }
+
   shuffle(upcoming: boolean = false): void {
+    if (this.locked()) {
+      return;
+    }
     this.before.emit(new ChallengeDeckChange(this.deck, 'challengeDeck.shuffle' + (upcoming ? 'Upcoming' : '')));
     gameManager.challengesManager.shuffleDeck(this.deck, upcoming);
     this.after.emit(new ChallengeDeckChange(this.deck, 'challengeDeck.shuffle' + (upcoming ? 'Upcoming' : '')));
@@ -110,7 +118,7 @@ export class ChallengeDeckDialogComponent implements OnInit {
   }
 
   drawCard() {
-    if (gameManager.challengesManager.canDrawCard(this.deck)) {
+    if (!this.locked() && gameManager.challengesManager.canDrawCard(this.deck)) {
       this.before.emit(new ChallengeDeckChange(this.deck, 'challengeDeck.draw'));
       gameManager.challengesManager.drawCard(this.deck);
       this.after.emit(new ChallengeDeckChange(this.deck, 'challengeDeck.draw'));

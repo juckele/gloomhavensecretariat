@@ -10,6 +10,9 @@ export class HealthHelper {
   constructor(private component: EntitiesMenuDialogComponent) {}
 
   toggleDeadExhausted() {
+    if (this.component.locked('dead', 'exhausted', 'health')) {
+      return;
+    }
     this.component.before(
       this.component.entity instanceof Character ? (this.component.entity.exhausted ? 'notExhausted' : 'exhausted') : 'dead'
     );
@@ -33,6 +36,9 @@ export class HealthHelper {
   }
 
   changeHealth(value: number) {
+    if (this.component.locked('health')) {
+      return;
+    }
     this.component.health += value;
     if (!!this.component.entity) {
       const maxHealth = gameManager.specialActionsManager.maxHealth(this.component.entity, this.component.specialTags);
@@ -44,6 +50,9 @@ export class HealthHelper {
   }
 
   changeMaxHealth(value: number) {
+    if (this.component.locked('maxHealth') || this.component.figureLocked('health')) {
+      return;
+    }
     this.component.maxHealth += value;
 
     if (this.component.figure instanceof ObjectiveContainer) {

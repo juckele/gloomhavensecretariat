@@ -27,6 +27,9 @@ export class ElementComponent {
   ElementState = ElementState;
 
   toggleElement(double: boolean = false): void {
+    if (gameManager.lockoutManager.elementLocked(this.element.type)) {
+      return;
+    }
     const elementState = gameManager.elementManager.nextElementState(this.element, double);
     gameManager.stateManager.before('updateElement', 'game.element.' + this.element.type, 'game.element.state.' + elementState);
     gameManager.elementManager.applyElementState(this.element, elementState);

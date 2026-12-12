@@ -204,6 +204,7 @@ export class ServerSyncManager {
   onGameMessage(message: any) {
     this.syncStart();
     const gameModel: GameModel = message.payload as GameModel;
+    const previous = this.game.toModel();
 
     if (this.automaticTheme && !!gameModel.edition) {
       this.automaticTheme = false;
@@ -227,6 +228,7 @@ export class ServerSyncManager {
     }
 
     this.game.fromModel(gameModel, true);
+    gameManager.lockoutManager.lockChanges(previous, this.game.toModel());
     gameManager.stateManager.saveLocal();
     gameManager.triggerUiChange(true);
     this.syncEnd();
@@ -237,6 +239,7 @@ export class ServerSyncManager {
   onGameHistoryMessage(message: any, undo: boolean) {
     this.syncStart();
     const gameModel: GameModel = message.payload as GameModel;
+    const previous = this.game.toModel();
     gameManager.historyManager.addServerLog(undo ? 'undo' : 'redo', gameModel, message);
 
     const stateManager = gameManager.stateManager;
@@ -269,6 +272,7 @@ export class ServerSyncManager {
     }
 
     this.game.fromModel(gameModel, true);
+    gameManager.lockoutManager.lockChanges(previous, this.game.toModel());
     stateManager.saveLocal();
     stateManager.saveStorage();
     gameManager.triggerUiChange(true);

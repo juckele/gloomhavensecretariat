@@ -164,6 +164,7 @@ export class Settings {
   hints: boolean = true;
   initiativeRequired: boolean = true;
   initiativeRoundConfirm: boolean = false;
+  inputLockout: number = 1000;
   interactiveAbilities: boolean = true;
   keyboardShortcuts: boolean = true;
   locale: string = 'en';
@@ -293,6 +294,7 @@ export const localSettings: string[] = [
   'hideCharacterXP',
   'hints',
   'initiativeRoundConfirm',
+  'inputLockout',
   'keyboardShortcuts',
   'logServerMessages',
   'pinchZoom',

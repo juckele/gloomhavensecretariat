@@ -121,6 +121,19 @@ export class MainMenuComponent implements OnInit {
     this.isUpdateAvailable = gameManager.stateManager.hasUpdate;
   }
 
+  // undo and redo stay locked for a moment after another player's change, so the tap undoes what the button showed
+  undo() {
+    if (!gameManager.lockoutManager.undoLocked()) {
+      gameManager.stateManager.undo();
+    }
+  }
+
+  redo() {
+    if (!gameManager.lockoutManager.undoLocked()) {
+      gameManager.stateManager.redo();
+    }
+  }
+
   openUndoDialog(event: any) {
     this.dialog.open(UndoDialogComponent, {
       panelClass: ['dialog']

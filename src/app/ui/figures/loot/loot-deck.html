@@ -10,7 +10,7 @@
     <div
       class="loot-card"
       (click)="draw($event)"
-      [ngClass]="{ disabled: disabled || deck.current + 1 >= deck.cards.length - (queue === 0 ? 0 : 1) }"
+      [ngClass]="{ disabled: disabled || deck.current + 1 >= deck.cards.length - (queue === 0 ? 0 : 1), lockout: locked() }"
     >
       <span class="number">{{
         deck.current < deck.cards.length - 1 ? deck.cards.length - deck.current - 1 + '/' + deck.cards.length : 0

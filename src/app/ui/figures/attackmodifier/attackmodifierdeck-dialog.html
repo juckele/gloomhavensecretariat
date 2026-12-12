@@ -17,6 +17,7 @@
       </a>
       <a
         ghs-pointer-input
+        [ngClass]="{ lockout: locked() }"
         (singleClick)="shuffle()"
         (doubleClick)="shuffle(true)"
         [ghs-tooltip]="'game.cards.shuffle.upcomingHint'"
