@@ -1,6 +1,6 @@
 # Multi-user sync tests
 
-These tests play races between several real GHS clients and a real ghs-server, and check that every player's change survives and that every client ends up showing the same game. `conflicts.spec.ts` covers changes that cross on the way to the server, `undo.spec.ts` covers how table-wide undo should behave, `lockout.spec.ts` the input lockouts. Today 5 tests fail and 10 pass, the same way on every run. The passing ones guard behavior that a fix must keep.
+These tests play races between several real GHS clients and a real ghs-server, and check that every player's change survives and that every client ends up showing the same game. `conflicts.spec.ts` covers changes that cross on the way to the server, `undo.spec.ts` covers how table-wide undo should behave, `lockout.spec.ts` the input lockouts, `mur.spec.ts` the multi-user sync fields. Today 5 tests fail and 14 pass, the same way on every run (against a server without acks, 2 of the `mur.spec.ts` tests are skipped). The passing ones guard behavior that a fix must keep.
 
 Each client runs in its own browser context. The harness routes each client's websocket through a gate it can hold and release, so a race that needs two players tapping within a few hundred milliseconds of each other happens in the same order every time. Actions go through `commandManager.execute()`, the same path a tap in the UI takes (`before()`, the change, `after()`, send).
 
@@ -63,6 +63,20 @@ The undo dialog's undo button and its multi-step undo (clicking an older entry) 
 ## Input lockouts
 
 `lockout.spec.ts` covers the lockout on other controls: another player's change to fire locks fire on this screen and leaves ice live, another player's change to a character's health locks the health buttons in an open figure window (which shows the new value), and a player's own change locks nothing.
+
+## Multi-user sync fields
+
+`mur.spec.ts` covers the client side of the fields from `docs/multi-user-resilience.md` (implementation step 6). Every message names its `client`; `game`, `game-undo` and `game-redo` also carry `seq` and `builtOn`, and a server that reads them (MUR step 3 on) puts an `ack` on every reply. A client only skips game states that are behind (an `ack` below its last unacknowledged `seq`) and resends unacknowledged updates after a reconnect once the reply to `request-game` carries `"mur": 1`. Until the server merges it doesn't send that flag, so `party(..., { mur: true })` (or `Client.open`) has the harness add it to that reply on its way to the page.
+
+**every update names its client, its seq and what it was built on.** Checks the wire format: seqs 1, 2, 3 per client, `builtOn` as `rev N` after applying a server game state and `seq N` after the client's own update.
+
+**without mur, a client applies every game state and resends nothing, as before.** A game state that lacks the client's own change still replaces it on screen, and an update lost with the connection stays lost.
+
+**with mur, a game state behind the own updates is skipped and a later one applied.** Skipped: no change on screen, no undo snapshot, but a log entry. Needs a server that sends `ack`.
+
+**with mur, a reconnect resends an unacknowledged update exactly once.** The same message, once, and a later reconnect after the server acknowledged it resends nothing. Needs a server that sends `ack`.
+
+`Gate.release(count)` delivers only the first held messages, and `Gate.drop()` throws held messages away, as a dropped connection does. Calling `connect()` again reconnects.
 
 ## Server-side tests
 

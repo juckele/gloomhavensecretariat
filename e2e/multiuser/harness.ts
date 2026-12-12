@@ -14,6 +14,14 @@ export type Snapshot = {
 
 const GAME_TYPES = ['game', 'game-undo', 'game-redo'];
 
+export type ClientOptions = {
+  /**
+   * Adds the multi-user sync capability flag (`"mur": 1`) to the server's reply to `request-game` on its way to
+   * the page, so a client runs its merging-server path against a server that sends acks but doesn't merge yet.
+   */
+  mur?: boolean;
+};
+
 /**
  * One direction of a client's websocket. While held, messages queue up in the harness
  * instead of being delivered, so a test decides exactly when each side sees what.
@@ -39,11 +47,19 @@ class Gate {
     this.held = true;
   }
 
-  release() {
-    this.held = false;
-    const queue = this.queue;
-    this.queue = [];
+  /** delivers everything held and stops holding, or with a count delivers only the first ones and keeps holding */
+  release(count?: number) {
+    if (count === undefined) {
+      this.held = false;
+    }
+    const queue = this.queue.splice(0, count ?? this.queue.length);
     queue.forEach((raw) => this.forward(raw));
+  }
+
+  /** stops holding and throws away what was held, as a dropped connection loses it */
+  drop() {
+    this.held = false;
+    this.queue = [];
   }
 
   private forward(raw: string) {
@@ -59,12 +75,15 @@ export class Client {
   private server: WebSocketRoute | undefined;
   private pongWaiters: (() => void)[] = [];
   private connectedWaiters: (() => void)[] = [];
+  // request-game messages the page sent whose reply hasn't come back yet
+  private pendingRequests = 0;
 
   private constructor(
     readonly name: string,
     readonly context: BrowserContext,
     readonly page: Page,
-    public code: string
+    public code: string,
+    readonly options: ClientOptions
   ) {
     this.toServer = new Gate((raw) => this.server?.send(raw));
     this.toClient = new Gate((raw) => this.clientSocket?.send(raw));
@@ -72,10 +91,10 @@ export class Client {
 
   private clientSocket: WebSocketRoute | undefined;
 
-  static async open(browser: Browser, name: string, code: string): Promise<Client> {
+  static async open(browser: Browser, name: string, code: string, options: ClientOptions = {}): Promise<Client> {
     const context = await browser.newContext();
     const page = await context.newPage();
-    const client = new Client(name, context, page, code);
+    const client = new Client(name, context, page, code, options);
     page.on('console', (msg) => {
       if (msg.text().startsWith('[GHS]')) {
         console.log(`[${name}] ${msg.type()}: ${msg.text()}`);
@@ -87,11 +106,23 @@ export class Client {
       client.server = server;
       ws.onMessage((raw) => {
         const text = raw.toString();
-        client.toServer.push(text, JSON.parse(text));
+        const message = JSON.parse(text) as Message;
+        if (message.type === 'request-game') {
+          client.pendingRequests++;
+        }
+        client.toServer.push(text, message);
       });
       server.onMessage((raw) => {
-        const text = raw.toString();
+        let text = raw.toString();
         const message = JSON.parse(text) as Message;
+        // the reply to request-game is the first game message after it
+        if (message.type === 'game' && client.pendingRequests > 0) {
+          client.pendingRequests--;
+          if (client.options.mur) {
+            message['mur'] = 1;
+            text = JSON.stringify(message);
+          }
+        }
         // answers to the harness' own pings never reach the page
         if (message.type === 'ping' && client.pongWaiters.length) {
           client.pongWaiters.shift()!();
@@ -125,7 +156,7 @@ export class Client {
     return client;
   }
 
-  /** connects to the server with the client's game code, the same way the server menu does */
+  /** connects to the server with the client's game code, the same way the server menu does; again, it reconnects */
   async connect() {
     const connected = new Promise<void>((resolve) => this.connectedWaiters.push(resolve));
     await this.page.evaluate(
@@ -216,7 +247,12 @@ export class Client {
 
   /** game updates (game, game-undo, game-redo) this client has sent so far */
   sentGames(): number {
-    return this.toServer.seen.filter((message) => GAME_TYPES.includes(message.type)).length;
+    return this.sentUpdates().length;
+  }
+
+  /** the game updates this client has sent so far, with their sync fields (client, seq, builtOn) */
+  sentUpdates(): Message[] {
+    return this.toServer.seen.filter((message) => GAME_TYPES.includes(message.type));
   }
 
   received(type: string): Message[] {
@@ -227,8 +263,9 @@ export class Client {
     this.toClient.hold();
   }
 
-  async releaseIncoming() {
-    this.toClient.release();
+  /** delivers what was held, or with a count only the first messages, which keeps holding the rest */
+  async releaseIncoming(count?: number) {
+    this.toClient.release(count);
     await this.processed();
   }
 
@@ -319,14 +356,19 @@ export function health(snapshot: Snapshot, name: string): number | undefined {
  * A party of two characters on a fresh game code, set up by the first client.
  * Brute is player 1, Spellweaver player 2.
  */
-export async function party(browser: Browser, label: string, names: string[] = ['A', 'B']): Promise<{ code: string; clients: Client[] }> {
+export async function party(
+  browser: Browser,
+  label: string,
+  names: string[] = ['A', 'B'],
+  options: ClientOptions = {}
+): Promise<{ code: string; clients: Client[] }> {
   const code = newCode(label);
-  const first = await Client.open(browser, names[0], code);
+  const first = await Client.open(browser, names[0], code, options);
   await first.act('character.add', 'gh', 'brute', 1, 1);
   await first.act('character.add', 'gh', 'spellweaver', 1, 2);
   const clients = [first];
   for (const name of names.slice(1)) {
-    clients.push(await Client.open(browser, name, code));
+    clients.push(await Client.open(browser, name, code, options));
   }
   await settle(...clients);
   for (const client of clients) {
