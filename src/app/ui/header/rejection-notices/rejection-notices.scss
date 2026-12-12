@@ -1,0 +1,36 @@
+// a rejected change of this player: in the black window style, with the warning of a window with unsaved changes
+.rejection-notices {
+  position: fixed;
+  top: calc(var(--ghs-unit) * 9);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--ghs-unit) * 2);
+  width: max-content;
+  max-width: min(90vw, calc(var(--ghs-unit) * 80));
+  pointer-events: none;
+}
+
+.rejection-notice {
+  cursor: pointer;
+  pointer-events: auto;
+
+  .dialog-container {
+    display: flex;
+    align-items: center;
+    font-family: var(--ghs-font-text);
+    font-size: calc(var(--ghs-unit) * 2.5 * var(--ghs-text-factor));
+    line-height: 1.3;
+    color: var(--ghs-color-white);
+  }
+
+  img {
+    flex-shrink: 0;
+    width: calc(var(--ghs-unit) * 3.5 * var(--ghs-text-factor));
+    height: auto;
+    margin-right: calc(var(--ghs-unit) * 1.5 * var(--ghs-text-factor));
+    filter: var(--ghs-filter-yellow);
+  }
+}

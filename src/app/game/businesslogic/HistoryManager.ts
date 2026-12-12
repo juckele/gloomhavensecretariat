@@ -74,6 +74,34 @@ export class HistoryManager {
     this.addLog(this.createLog(type, info, true, effectiveRevision(gameModel), message.undolength || 1));
   }
 
+  /**
+   * Log changes of this client that the server rejected: each change's own entry becomes a rejected entry, which no
+   * undo snapshot links to, or one is added if the entry is gone (a reload, a trimmed log).
+   */
+  addRejected(changes: { info?: string[]; entry?: unknown; type: string; reason: string; groups: string[] }[]) {
+    let rewrite = false;
+    changes.forEach((change) => {
+      const entry = this.log.find((logEntry) => logEntry === change.entry);
+      if (entry) {
+        entry.rejectedType = entry.type;
+        entry.type = 'rejected';
+        entry.reason = change.reason;
+        entry.groups = change.groups;
+        rewrite = true;
+      } else {
+        const added = this.createLog('rejected', change.info || []);
+        added.rejectedType = change.type === 'game-undo' ? 'undo' : change.type === 'game-redo' ? 'redo' : 'update';
+        added.reason = change.reason;
+        added.groups = change.groups;
+        this.addLog(added);
+      }
+    });
+    if (rewrite) {
+      this.historyVersion++;
+      storageManager.writeArray('log', this.log).catch((error) => console.error('Failed to save log:', error));
+    }
+  }
+
   /** log entries describing the undo/redo snapshots, cached until the history changes */
   history(): HistoryInfo {
     const key = [

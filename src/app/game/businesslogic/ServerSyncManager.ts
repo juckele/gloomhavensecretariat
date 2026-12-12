@@ -1,10 +1,18 @@
+import { signal } from '@angular/core';
 import { commandManager, gameManager, settingsManager, storageManager } from 'src/app/game/businesslogic/Managers';
-import { SEQ_TYPES, SyncState } from 'src/app/game/businesslogic/SyncState';
+import { changeLabel, LabelText, rejectionNotice } from 'src/app/game/businesslogic/SyncLabels';
+import { DroppedUpdate, SEQ_TYPES, SyncState, UpdateMeta } from 'src/app/game/businesslogic/SyncState';
 import { isCurrentData } from 'src/app/game/model/DataVersion';
 import { Game, GameModel } from 'src/app/game/model/Game';
 import { effectiveRevision } from 'src/app/game/model/LogEntry';
 import { Permissions } from 'src/app/game/model/Permissions';
 import { localSettings, Settings } from 'src/app/game/model/Settings';
+
+/** how long a rejection notice shows, in ms */
+export const NOTICE_TIME = 10000;
+
+/** a notice that the server rejected changes this player made */
+export type RejectionNotice = LabelText & { id: number; reason: string };
 
 export class ServerSyncManager {
   game: Game;
@@ -15,7 +23,14 @@ export class ServerSyncManager {
   serverVersion: string = '';
   automaticTheme: boolean = true;
   sync: SyncState = new SyncState();
+  // a remote command (REST API) is running, its update isn't the player's own
+  remoteCommand: boolean = false;
+  /** the notices for rejected changes of this player, newest last */
+  readonly notices = signal<RejectionNotice[]>([]);
+  private noticeId: number = 0;
   private pendingMigration: Promise<void> | undefined;
+  // a rejection drops changes: the next game state applied replaces them, back to the undo and redo stacks before them
+  private afterRejection: { checkpoint: { undos: GameModel[]; redos: GameModel[] } | undefined } | undefined;
 
   constructor(game: Game) {
     this.game = game;
@@ -140,8 +155,15 @@ export class ServerSyncManager {
       }
 
       if (settingsManager.settings.logServerMessages) console.debug('WS received ' + message.type, ev);
+      // before its ack drops the rejected update
+      if (message.type === 'rejected') {
+        this.onRejected(message);
+      }
       this.sync.acknowledge(message.ack);
       switch (message.type) {
+        case 'rejected':
+          this.serverError = '';
+          break;
         case 'game':
           // the first game of a connection answers its request-game
           const reply = this.sync.awaitingGame;
@@ -191,7 +213,12 @@ export class ServerSyncManager {
         case 'remoteCommand':
           if (message.payload && (this.game.server || message.payload.force)) {
             console.debug('remoteCommand:', message.payload);
-            commandManager.execute(message.payload.id, true, ...(message.payload.parameters || []));
+            this.remoteCommand = true;
+            try {
+              commandManager.execute(message.payload.id, true, ...(message.payload.parameters || []));
+            } finally {
+              this.remoteCommand = false;
+            }
           }
           break;
         case 'error':
@@ -247,13 +274,20 @@ export class ServerSyncManager {
     this.syncStart();
     const gameModel: GameModel = message.payload as GameModel;
     const previous = this.game.toModel();
+    const rejection = this.afterRejection;
+    this.afterRejection = undefined;
 
     if (this.automaticTheme && !!gameModel.edition) {
       this.automaticTheme = false;
       settingsManager.automaticTheme(gameModel.edition, this.game.edition);
     }
 
-    if (this.game.revision > gameModel.revision) {
+    if (rejection) {
+      // the game state after a rejection drops this client's changes, their undo snapshots go too
+      if (rejection.checkpoint) {
+        gameManager.stateManager.restoreStacks(rejection.checkpoint);
+      }
+    } else if (this.game.revision > gameModel.revision) {
       gameManager.stateManager.before();
       storageManager.addBackup(this.game.toModel());
       console.warn('An older revision was loaded from server, created a backup of previous state.');
@@ -325,6 +359,62 @@ export class ServerSyncManager {
     gameManager.triggerUiChange(true);
     this.syncEnd();
     this.serverError = '';
+  }
+
+  /**
+   * The server rejected an update of this client (docs/multi-user-resilience.md, "Rejection"). It is dropped with
+   * every kept update built on it, so none is resent, and the game state that follows replaces them. Each is logged as
+   * rejected, and the player gets a notice for the ones they made, not for automatic changes or remote commands.
+   */
+  onRejected(message: any) {
+    const dropped = this.sync.reject(message.seq);
+    if (settingsManager.settings.logServerMessages) console.debug('WS rejected seq ' + message.seq + ': ' + message.reason, dropped);
+    if (!dropped.length) {
+      // dropped already, with the rejection of an update it was built on
+      return;
+    }
+    const reason: string = typeof message.reason === 'string' ? message.reason : '';
+    const groups: string[] = Array.isArray(message.groups) ? message.groups.map((group: any) => '' + group) : [];
+    // updates built on a rejected one are rejected with it, the server can't tell whether they depended on it
+    const carried = reason === 'not-confirmed' ? reason : 'rejected-base';
+    const reasonOf = (update: DroppedUpdate) => (update.seq === message.seq ? reason : carried);
+    const checkpoint = dropped[0].meta.checkpoint as { undos: GameModel[]; redos: GameModel[] } | undefined;
+    this.afterRejection = { checkpoint };
+
+    gameManager.historyManager.addRejected(
+      dropped.map((update) => ({
+        info: update.meta.info,
+        entry: update.meta.entry,
+        type: update.type,
+        reason: reasonOf(update),
+        groups: update.seq === message.seq ? groups : []
+      }))
+    );
+
+    const own = dropped.filter((update) => update.meta.origin === 'player');
+    if (own.length) {
+      // the reason of the first one shown: when the rejected update was an automatic one, its collision isn't the player's
+      const shownReason = reasonOf(own[0]);
+      this.notify(
+        shownReason,
+        own.map((update) => changeLabel(update.meta.info, update.type)),
+        shownReason === reason ? groups : []
+      );
+    }
+    gameManager.triggerUiChange(false);
+  }
+
+  /** shows a rejection notice for a while */
+  notify(reason: string, changes: string[], groups: string[]) {
+    const notice: RejectionNotice = { id: ++this.noticeId, reason, ...rejectionNotice(reason, changes, groups) };
+    this.notices.update((notices) => [...notices, notice]);
+    setTimeout(() => this.dismissNotice(notice.id), NOTICE_TIME);
+  }
+
+  dismissNotice(id: number) {
+    if (this.notices().some((notice) => notice.id === id)) {
+      this.notices.update((notices) => notices.filter((notice) => notice.id !== id));
+    }
   }
 
   onSettingsMessage(message: any) {
@@ -440,7 +530,7 @@ export class ServerSyncManager {
    * Sends a game update numbered with its seq and what it was built on, false if not connected.
    * Offline it is kept for a resend if the last connection was to a merging server.
    */
-  sendUpdate(type: string, data: Record<string, unknown>): boolean {
+  sendUpdate(type: string, data: Record<string, unknown>, meta: UpdateMeta = { origin: 'player' }): boolean {
     if (!SEQ_TYPES.includes(type)) {
       return this.send(type, data);
     }
@@ -449,7 +539,7 @@ export class ServerSyncManager {
       return false;
     }
     this.sync.use(this.syncTarget());
-    const message = this.sync.numberUpdate(open, (fields) => this.message(type, { ...data, ...fields }));
+    const message = this.sync.numberUpdate(open, (fields) => this.message(type, { ...data, ...fields }), type, meta);
     if (!open || !message) {
       return false;
     }

@@ -119,6 +119,18 @@
           }
         }
 
+        // a change the server rejected, nothing to undo
+        &.rejected {
+          color: var(--ghs-color-yellow);
+
+          .rejected-icon {
+            align-self: center;
+            height: 0.8em;
+            width: auto;
+            filter: var(--ghs-filter-yellow);
+          }
+        }
+
         // keep the metadata tooltip working, selection is guarded in the component
         &.disabled {
           pointer-events: auto;

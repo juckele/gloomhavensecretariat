@@ -5,6 +5,7 @@ import { GameManager } from 'src/app/game/businesslogic/GameManager';
 import { GhsManager } from 'src/app/game/businesslogic/GhsManager';
 import { gameManager, labelManager, settingsManager } from 'src/app/game/businesslogic/Managers';
 import { SettingsManager } from 'src/app/game/businesslogic/SettingsManager';
+import { LabelText, rejectedEntryLabel } from 'src/app/game/businesslogic/SyncLabels';
 import { effectiveRevision, LogEntry } from 'src/app/game/model/LogEntry';
 import { AutoscrollDirective } from 'src/app/ui/helper/autoscroll';
 import { InViewportDirective } from 'src/app/ui/helper/in-viewport';
@@ -21,6 +22,8 @@ export type LogRow = {
   // linked undo/redo snapshot, undo restores the state before the change, redo the state after it
   link: { type: 'undo' | 'redo'; index: number } | undefined;
   info: string[];
+  // a change the server rejected: its label, the row has no snapshot and can't be undone
+  rejected?: LabelText;
   // metadata of the log entry (time, campaign, server), html lines
   tooltip: string;
 };
@@ -82,19 +85,38 @@ export class UndoDialogComponent implements OnInit {
 
     rows.push({ current: true, revision: currentRevision, entry: undefined, link: undefined, info: [], tooltip: '' });
 
+    // rejected changes have no snapshot, they go between the undo rows by their place in the log, newest first
+    const log = gameManager.historyManager.log;
+    const shown = (entry: LogEntry) => this.allParties || entry.party === undefined || entry.party === party;
+    let rejected = log.length - 1;
+    const rejectedAbove = (index: number) => {
+      for (; rejected > index; rejected--) {
+        if (log[rejected].type === 'rejected' && shown(log[rejected])) {
+          rows.push(this.row(log[rejected], undefined, log[rejected].revision));
+        }
+      }
+    };
+
     // undo stack below the current state
-    let oldestLinked = gameManager.historyManager.log.length;
+    let oldestLinked = log.length;
     for (let i = stateManager.undos.length - 1; i >= 0; i--) {
       const entry = history.undo[i];
       if (entry) {
-        oldestLinked = Math.min(oldestLinked, gameManager.historyManager.log.indexOf(entry));
+        const index = log.indexOf(entry);
+        oldestLinked = Math.min(oldestLinked, index);
+        rejectedAbove(index);
       }
       rows.push(this.row(entry, { type: 'undo', index: i }, effectiveRevision(stateManager.undos[i])));
     }
+    rejectedAbove(oldestLinked - 1);
 
     // older changes from the log, without undo snapshot (anymore)
     for (let index = oldestLinked - 1; index >= 0; index--) {
       const entry = gameManager.historyManager.log[index];
+      if (entry.type === 'rejected' && shown(entry)) {
+        rows.push(this.row(entry, undefined, entry.revision));
+        continue;
+      }
       if (
         entry.type !== 'update' ||
         entry.info.length === 0 ||
@@ -119,6 +141,7 @@ export class UndoDialogComponent implements OnInit {
       entry,
       link,
       info: gameManager.historyManager.displayInfo(entry),
+      rejected: entry && entry.type === 'rejected' ? rejectedEntryLabel(entry) : undefined,
       tooltip: entry ? this.tooltip(entry) : ''
     };
   }

@@ -1,13 +1,12 @@
 import { signal } from '@angular/core';
 import { ALLY_AM_DECK_LOCKOUT, attackModifierDeckModel, MONSTER_AM_DECK_LOCKOUT } from 'src/app/game/businesslogic/LockoutManager';
 import { gameManager, labelManager } from 'src/app/game/businesslogic/Managers';
+import { entityName } from 'src/app/game/businesslogic/SyncLabels';
 import { Character } from 'src/app/game/model/Character';
 import { AttackModifierDeck } from 'src/app/game/model/data/AttackModifier';
 import { Entity } from 'src/app/game/model/Entity';
 import { Figure } from 'src/app/game/model/Figure';
 import { GameModel } from 'src/app/game/model/Game';
-import { Monster } from 'src/app/game/model/Monster';
-import { MonsterEntity } from 'src/app/game/model/MonsterEntity';
 import { ObjectiveContainer } from 'src/app/game/model/ObjectiveContainer';
 import { ObjectiveEntity } from 'src/app/game/model/ObjectiveEntity';
 import { Summon } from 'src/app/game/model/Summon';
@@ -242,19 +241,7 @@ export class RemoteChangeHelper {
 
   /** the display name of a figure or entity, with placeholders for the label */
   name(entity: Entity | Figure): string {
-    const figure = gameManager.lockoutManager.figureOf(entity);
-    if (entity instanceof Character) {
-      return gameManager.characterManager.characterName(entity, true);
-    } else if (entity instanceof MonsterEntity) {
-      return (figure instanceof Monster ? '%data.monster.' + figure.name + '% ' : '') + entity.number;
-    } else if (entity instanceof Summon) {
-      return entity.title || (entity.name ? '%data.summon.' + entity.name + '%' : '%summon%');
-    } else if (entity instanceof ObjectiveContainer) {
-      return objectiveName(entity);
-    } else if (entity instanceof ObjectiveEntity) {
-      return (figure instanceof ObjectiveContainer ? objectiveName(figure) + ' ' : '') + entity.number;
-    }
-    return '';
+    return entityName(entity);
   }
 }
 
@@ -293,8 +280,4 @@ function cardList(counts: number[]): string {
     return cards.join('');
   }
   return cards.slice(0, -1).join(', ') + ' ' + labelManager.getLabel('and') + ' ' + cards[cards.length - 1];
-}
-
-function objectiveName(objective: ObjectiveContainer): string {
-  return objective.title || (objective.name ? '%data.objective.' + objective.name + '%' : objective.escort ? '%escort%' : '%objective%');
 }

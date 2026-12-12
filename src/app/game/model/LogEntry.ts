@@ -1,4 +1,4 @@
-export type LogEntryType = 'update' | 'undo' | 'redo' | 'automatic';
+export type LogEntryType = 'update' | 'undo' | 'redo' | 'automatic' | 'rejected';
 
 /**
  * A single entry of the game log. Unlike undo/redo snapshots it never contains game state, so the log can be much longer than the undo history.
@@ -7,6 +7,8 @@ export type LogEntryType = 'update' | 'undo' | 'redo' | 'automatic';
  * - `update`: a change of the game. `revision` is the effective revision of the state *before* the change, i.e. the revision of the undo snapshot taken for it.
  * - `undo`/`redo`: an undo/redo of `length` steps from effective revision `revision` to effective revision `target`. `info` is the info of the (last) affected change.
  * - `automatic`: a change done automatically in background (e.g. auto. clock out). It has no undo snapshot, keeps the redo history and does not change the effective revision.
+ * - `rejected`: a change of this client that a merging server rejected (docs/multi-user-resilience.md). The change's own entry turns into it,
+ *   keeping its `info`, revision and time, with the type it had in `rejectedType`. It has no undo snapshot and can't be undone.
  */
 export class LogEntry {
   type: LogEntryType;
@@ -21,6 +23,10 @@ export class LogEntry {
   edition: string | undefined;
   // received from another client via server sync
   server: boolean;
+  // rejected only: the server's reason (e.g. `collision`, `not-confirmed`), the collision groups and the type the entry had
+  reason?: string;
+  groups?: string[];
+  rejectedType?: LogEntryType;
 
   constructor(
     type: LogEntryType,

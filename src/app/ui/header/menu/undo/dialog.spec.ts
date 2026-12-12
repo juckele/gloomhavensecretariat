@@ -20,7 +20,8 @@ function createComponent(): UndoDialogComponent {
   return TestBed.createComponent(UndoDialogComponent).componentInstance;
 }
 
-const describeRow = (row: LogRow) => (row.current ? 'current' : `${row.info[0] ?? '?'}:${row.link ? row.link.type : '-'}`);
+const describeRow = (row: LogRow) =>
+  row.current ? 'current' : `${row.info[0] ?? '?'}:${row.rejected ? 'rejected' : row.link ? row.link.type : '-'}`;
 
 describe('UndoDialogComponent', () => {
   const stateManager = gameManager.stateManager;
@@ -116,6 +117,57 @@ describe('UndoDialogComponent', () => {
     expect(component.multipleParties).toBe(true);
     component.toggleAllParties();
     expect(component.rows.map(describeRow)).toEqual(['current', 'other:-']);
+  });
+
+  describe('rejected changes', () => {
+    // the server rejected the change of the entry with this label
+    function reject(label: string, reason: string = 'collision') {
+      const entry = gameManager.historyManager.log.find((entry) => entry.info[0] === label);
+      gameManager.historyManager.addRejected([{ info: [label], entry, type: 'game', reason, groups: [] }]);
+    }
+
+    it('shows a rejected change by its place in the log, with no snapshot to undo', async () => {
+      await change('a');
+      await change('b');
+      await change('c');
+      reject('c');
+      // back to the stacks before c, as the rejection does
+      stateManager.undos.pop();
+      expect(rows()).toEqual(['current', 'c:rejected', 'b:undo', 'a:undo']);
+    });
+
+    it('shows a rejected change between older changes', async () => {
+      await change('a');
+      await change('b');
+      reject('b');
+      stateManager.clearUndos();
+      await change('c');
+      expect(rows()).toEqual(['current', 'c:undo', 'b:rejected', 'a:-']);
+    });
+
+    it('adds a rejected entry for a change whose entry is gone', () => {
+      reject('gone', 'not-confirmed');
+      expect(gameManager.historyManager.log).toEqual([
+        expect.objectContaining({ type: 'rejected', info: ['gone'], reason: 'not-confirmed', rejectedType: 'update' })
+      ]);
+      stateManager.updatePermissions();
+      const component = createComponent();
+      component.update();
+      const row = component.rows[1];
+      expect(row.rejected).toEqual({ key: 'server.rejected.notConfirmed', args: ['state.info.gone'] });
+      expect(component.disabled(row)).toBe(true);
+    });
+
+    it('turns the entry of the change into the rejected entry, and stores the log again', async () => {
+      await change('a');
+      const entry = gameManager.historyManager.log[0];
+      reject('a');
+      expect(gameManager.historyManager.log).toEqual([entry]);
+      expect(entry).toMatchObject({ type: 'rejected', rejectedType: 'update', reason: 'collision', groups: [] });
+      expect(storageManager.writeArray).toHaveBeenCalledWith('log', [entry]);
+      // no snapshot links to it
+      expect(gameManager.historyManager.history().links.has(entry)).toBe(false);
+    });
   });
 
   it('asks for confirmation before undoing to the state before a change', async () => {

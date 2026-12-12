@@ -22,6 +22,7 @@ import { ObjectiveContainerComponent } from 'src/app/ui/figures/objective-contai
 import { FooterComponent } from 'src/app/ui/footer/footer';
 import { HeaderComponent } from 'src/app/ui/header/header';
 import { SubMenu } from 'src/app/ui/header/menu/sub-menu';
+import { RejectionNoticesComponent } from 'src/app/ui/header/rejection-notices/rejection-notices';
 import { FigureAutoscrollDirective } from 'src/app/ui/helper/autoscroll';
 import { KeyboardShortcuts } from 'src/app/ui/helper/keyboard-shortcuts';
 import { GhsLabelDirective } from 'src/app/ui/helper/label';
@@ -41,6 +42,7 @@ import { environment } from 'src/environments/environment';
     ObjectiveContainerComponent,
     FooterComponent,
     HeaderComponent,
+    RejectionNoticesComponent,
     FigureAutoscrollDirective,
     KeyboardShortcuts,
     GhsLabelDirective,

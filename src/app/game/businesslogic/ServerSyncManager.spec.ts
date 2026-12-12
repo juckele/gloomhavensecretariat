@@ -1,5 +1,5 @@
-import { gameManager, settingsManager, storageManager } from 'src/app/game/businesslogic/Managers';
-import { SyncState } from 'src/app/game/businesslogic/SyncState';
+import { commandManager, gameManager, settingsManager, storageManager } from 'src/app/game/businesslogic/Managers';
+import { SyncState, UpdateMeta } from 'src/app/game/businesslogic/SyncState';
 import { DATA_VERSION } from 'src/app/game/model/DataVersion';
 import { Game, GameModel } from 'src/app/game/model/Game';
 import { Permissions } from 'src/app/game/model/Permissions';
@@ -182,8 +182,8 @@ describe('ServerSyncManager', () => {
       return ws.send.mock.calls.map((call: any[]) => JSON.parse(call[0]));
     }
 
-    function update(location: string): any {
-      serverSyncManager.sendUpdate('game', { payload: { location: location }, undoinfo: [location] });
+    function update(location: string, meta: UpdateMeta = { origin: 'player', info: [location] }): any {
+      serverSyncManager.sendUpdate('game', { payload: { location: location }, undoinfo: [location] }, meta);
       return sent()[sent().length - 1];
     }
 
@@ -318,6 +318,132 @@ describe('ServerSyncManager', () => {
         receive({ type: 'game', payload: game(8), ack: 3 });
         expect(raw().length).toBe(3);
         expect(fromModel).toHaveBeenCalledTimes(1);
+      });
+
+      describe('rejections', () => {
+        let addRejected: any;
+
+        beforeEach(() => {
+          addRejected = vi.spyOn(gameManager.historyManager, 'addRejected').mockImplementation(() => undefined);
+          serverSyncManager.notices.set([]);
+          vi.useFakeTimers();
+        });
+
+        afterEach(() => {
+          vi.useRealTimers();
+          serverSyncManager.notices.set([]);
+        });
+
+        it('drops the rejected update and those built on it, and applies the game state that follows', () => {
+          open();
+          receive({ type: 'game', payload: game(5), ack: 0, mur: 1 });
+          const checkpoint = { undos: [game(4)], redos: [game(9)] };
+          update('a', { origin: 'player', info: ['a'], checkpoint });
+          update('b');
+          update('c');
+          gameManager.stateManager.undos = [game(4), game(5), game(6), game(7)];
+          gameManager.game.revision = 8;
+          fromModel.mockClear();
+
+          receive({ type: 'rejected', seq: 1, reason: 'collision', groups: ['value:gh-brute/health'], ack: 1 });
+          expect(serverSyncManager.sync.unacknowledged).toEqual([]);
+          // not behind: seq 2 and 3 are dropped
+          receive({ type: 'game', payload: game(6), ack: 1 });
+          expect(fromModel).toHaveBeenCalledTimes(1);
+          // no backup of the dropped changes, back to the undo and redo stacks before them
+          expect(storageManager.addBackup).not.toHaveBeenCalled();
+          expect(gameManager.stateManager.undos).toEqual(checkpoint.undos);
+          expect(gameManager.stateManager.redos).toEqual(checkpoint.redos);
+          expect(update('d').builtOn).toBe('rev 6');
+
+          // the server rejects seq 2 and 3 as built on the rejected seq 1, they are gone already
+          receive({ type: 'rejected', seq: 2, reason: 'rejected-base', ack: 2 });
+          receive({ type: 'game', payload: game(6), ack: 2 });
+          expect(addRejected).toHaveBeenCalledTimes(1);
+          // and never resent
+          open();
+          receive({ type: 'game', payload: game(6), ack: 3, mur: 1 });
+          expect(sent().filter((message) => message.seq && message.seq < 4)).toEqual([]);
+        });
+
+        it('logs every dropped change, the later ones as built on the rejected one', () => {
+          open();
+          receive({ type: 'game', payload: game(5), ack: 0, mur: 1 });
+          update('a');
+          update('b');
+          receive({ type: 'rejected', seq: 1, reason: 'collision', groups: ['value:gh-brute/health'], ack: 1 });
+          expect(addRejected).toHaveBeenCalledWith([
+            { info: ['a'], entry: undefined, type: 'game', reason: 'collision', groups: ['value:gh-brute/health'] },
+            { info: ['b'], entry: undefined, type: 'game', reason: 'rejected-base', groups: [] }
+          ]);
+        });
+
+        it("notifies the player of their own changes, listing every dropped one, and no one else's", () => {
+          open();
+          receive({ type: 'game', payload: game(5), ack: 0, mur: 1 });
+          update('a');
+          update('clock', { origin: 'automatic', info: ['gameClock.automaticGameClockOut'] });
+          update('b');
+          update('remote', { origin: 'remote', info: ['remote'] });
+          receive({ type: 'rejected', seq: 1, reason: 'collision', groups: [], ack: 1 });
+          const notices = serverSyncManager.notices();
+          expect(notices.length).toBe(1);
+          expect(notices[0]).toMatchObject({ reason: 'collision', key: 'server.rejected.many' });
+          expect(notices[0].args[0]).toContain('a');
+          expect(notices[0].args[0]).toContain('b');
+          expect(notices[0].args[0]).not.toContain('clock');
+          expect(notices[0].args[0]).not.toContain('remote');
+          expect(addRejected.mock.calls[0][0].length).toBe(4);
+
+          // shown for a while
+          vi.advanceTimersByTime(10000);
+          expect(serverSyncManager.notices()).toEqual([]);
+        });
+
+        it('only logs a rejected automatic change and a remote command', () => {
+          open();
+          receive({ type: 'game', payload: game(5), ack: 0, mur: 1 });
+          update('clock', { origin: 'automatic', info: ['gameClock.automaticGameClockOut'] });
+          receive({ type: 'rejected', seq: 1, reason: 'collision', groups: [], ack: 1 });
+          update('remote', { origin: 'remote', info: ['remote'] });
+          receive({ type: 'rejected', seq: 2, reason: 'collision', groups: [], ack: 2 });
+          expect(serverSyncManager.notices()).toEqual([]);
+          expect(addRejected).toHaveBeenCalledTimes(2);
+        });
+
+        it("doesn't give a player's change built on a rejected automatic one the automatic one's collision", () => {
+          open();
+          receive({ type: 'game', payload: game(5), ack: 0, mur: 1 });
+          update('clock', { origin: 'automatic', info: ['gameClock.automaticGameClockOut'] });
+          update('a');
+          receive({ type: 'rejected', seq: 1, reason: 'collision', groups: ['value:game/gameClock'], ack: 1 });
+          expect(serverSyncManager.notices()).toEqual([expect.objectContaining({ reason: 'rejected-base', key: 'server.rejected.one' })]);
+        });
+
+        it("words a change the server can't confirm as uncertain", () => {
+          open();
+          receive({ type: 'game', payload: game(5), ack: 0, mur: 1 });
+          update('a');
+          update('b');
+          receive({ type: 'rejected', seq: 1, reason: 'not-confirmed', ack: 1 });
+          expect(serverSyncManager.notices()).toEqual([
+            expect.objectContaining({ reason: 'not-confirmed', key: 'server.rejected.notConfirmed' })
+          ]);
+          expect(addRejected.mock.calls[0][0].map((change: any) => change.reason)).toEqual(['not-confirmed', 'not-confirmed']);
+        });
+
+        it('runs a remote command as a remote change', () => {
+          let remote: boolean | undefined;
+          vi.spyOn(commandManager, 'execute').mockImplementation(() => (remote = serverSyncManager.remoteCommand));
+          gameManager.game.server = true;
+          try {
+            receive({ type: 'remoteCommand', payload: { id: 'character.hp', parameters: [1, -1] } });
+          } finally {
+            gameManager.game.server = false;
+          }
+          expect(remote).toBe(true);
+          expect(serverSyncManager.remoteCommand).toBe(false);
+        });
       });
 
       it('keeps the capability for the current connection only', () => {

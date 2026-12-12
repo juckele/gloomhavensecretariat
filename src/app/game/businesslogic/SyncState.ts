@@ -9,16 +9,48 @@ export const MAX_UNACKNOWLEDGED = 100;
 const STORAGE_KEY = 'ghs-sync';
 const UPDATE_KEY = 'ghs-sync-update-';
 
+/** the seqs dropped after a rejection that are remembered, to drop later updates built on them too */
+const MAX_DROPPED = 100;
+
 /** the fields of a numbered update, beside `type` */
 export type SyncFields = { client: string; seq: number; builtOn?: string };
 
+/**
+ * Who made an update: the player on this device, an automatic change (`beforeAutomatic()`, such as the game clock or
+ * removing dead standees) or a remote command from the server's REST API. Only a player's own rejected change gets a
+ * notice, the others are only logged.
+ */
+export type UpdateOrigin = 'player' | 'automatic' | 'remote';
+
+/**
+ * What a rejection needs to know about an update: who made it and its label, kept from when it was made. `entry` and
+ * `checkpoint` live in memory only, a reload loses them.
+ */
+export type UpdateMeta = {
+  origin: UpdateOrigin;
+  // the label the log uses (the log entry's info, sent as `undoinfo`)
+  info?: string[];
+  // the log entry of the change, turned into a rejected entry
+  entry?: unknown;
+  // the undo and redo stacks before the change, restored when it is rejected
+  checkpoint?: { undos: unknown[]; redos: unknown[] };
+};
+
+/** an update dropped because the server rejected it, or one it was built on */
+export type DroppedUpdate = { seq: number; type: string; meta: UpdateMeta };
+
 type Unacknowledged = {
   seq: number;
+  type: string;
   // the message as sent, a resend repeats it exactly
   message: string;
   // the connection it was sent on, -1 if it wasn't sent yet
   connection: number;
+  builtOn: string | undefined;
+  meta: UpdateMeta;
 };
+
+type StoredUpdate = { seq: number; type: string; builtOn: string | undefined; origin: UpdateOrigin; info?: string[] };
 
 type StoredSyncState = {
   client: string;
@@ -26,7 +58,8 @@ type StoredSyncState = {
   seq: number;
   builtOn: string | undefined;
   lastMur: boolean | undefined;
-  unacknowledged: number[];
+  // seqs only, before rejections kept what made each update
+  unacknowledged: (number | StoredUpdate)[];
 };
 
 export type SyncLocks = {
@@ -71,6 +104,8 @@ export class SyncState {
   awaitingGame: boolean = false;
   private connection: number = 0;
   private releaseLock: (() => void) | undefined;
+  // seqs dropped after a rejection: an update built on one of them is dropped too
+  private dropped: Set<number> = new Set();
 
   constructor(
     private storage: Storage | null = defaultStorage(),
@@ -117,7 +152,12 @@ export class SyncState {
    * Numbers the next update and builds its message, kept until acknowledged where needed.
    * Undefined if the update would neither be sent nor kept.
    */
-  numberUpdate(open: boolean, build: (fields: SyncFields) => string): string | undefined {
+  numberUpdate(
+    open: boolean,
+    build: (fields: SyncFields) => string,
+    type: string = 'game',
+    meta: UpdateMeta = { origin: 'player' }
+  ): string | undefined {
     const queueing = this.queueing(open);
     if (!open && !queueing) {
       return undefined;
@@ -129,7 +169,14 @@ export class SyncState {
     }
     const message = build(fields);
     if (queueing) {
-      this.unacknowledged.push({ seq: this.seq, message: message, connection: open ? this.connection : -1 });
+      this.unacknowledged.push({
+        seq: this.seq,
+        type: type,
+        message: message,
+        connection: open ? this.connection : -1,
+        builtOn: this.builtOn,
+        meta: meta
+      });
       this.write(UPDATE_KEY + this.seq, message);
       if (this.unacknowledged.length > MAX_UNACKNOWLEDGED) {
         this.drop(this.unacknowledged.length - MAX_UNACKNOWLEDGED);
@@ -160,6 +207,36 @@ export class SyncState {
     }
   }
 
+  /**
+   * The server rejected update `seq`: drops it, and every kept update built on it or on an update dropped before, so
+   * none is resent. Returns them in order, the rejected update first if it was still kept.
+   */
+  reject(seq: unknown): DroppedUpdate[] {
+    if (typeof seq !== 'number') {
+      return [];
+    }
+    const dropped: DroppedUpdate[] = [];
+    const remember = (number: number) => {
+      this.dropped.add(number);
+      if (this.dropped.size > MAX_DROPPED) {
+        this.dropped.delete(this.dropped.values().next().value!);
+      }
+    };
+    remember(seq);
+    this.unacknowledged = this.unacknowledged.filter((update) => {
+      const builtOnDropped = !!update.builtOn && update.builtOn.startsWith('seq ') && this.dropped.has(+update.builtOn.substring(4));
+      if (update.seq !== seq && !builtOnDropped) {
+        return true;
+      }
+      remember(update.seq);
+      dropped.push({ seq: update.seq, type: update.type, meta: update.meta });
+      this.remove(UPDATE_KEY + update.seq);
+      return false;
+    });
+    this.save();
+    return dropped;
+  }
+
   /** a game state that doesn't account for all updates sent, only skipped when the server merges */
   behind(ack: unknown): boolean {
     return this.mur && typeof ack === 'number' && this.unacknowledged.some((update) => update.seq > ack);
@@ -179,6 +256,7 @@ export class SyncState {
   private reset(target: string) {
     const sameTarget = target === this.target;
     this.drop(this.unacknowledged.length);
+    this.dropped.clear();
     this.client = randomUUID();
     this.target = target;
     this.seq = 0;
@@ -231,10 +309,18 @@ export class SyncState {
       this.seq = stored.seq || 0;
       this.builtOn = stored.builtOn;
       this.lastMur = stored.lastMur;
-      (stored.unacknowledged || []).forEach((seq) => {
-        const message = this.storage!.getItem(UPDATE_KEY + seq);
+      (stored.unacknowledged || []).forEach((entry) => {
+        const update: StoredUpdate = typeof entry === 'number' ? { seq: entry, type: 'game', builtOn: undefined, origin: 'player' } : entry;
+        const message = this.storage!.getItem(UPDATE_KEY + update.seq);
         if (message) {
-          this.unacknowledged.push({ seq: seq, message: message, connection: -1 });
+          this.unacknowledged.push({
+            seq: update.seq,
+            type: update.type,
+            message: message,
+            connection: -1,
+            builtOn: update.builtOn,
+            meta: { origin: update.origin, info: update.info }
+          });
         }
       });
     } catch (error) {
@@ -249,7 +335,13 @@ export class SyncState {
       seq: this.seq,
       builtOn: this.builtOn,
       lastMur: this.lastMur,
-      unacknowledged: this.unacknowledged.map((update) => update.seq)
+      unacknowledged: this.unacknowledged.map((update) => ({
+        seq: update.seq,
+        type: update.type,
+        builtOn: update.builtOn,
+        origin: update.meta.origin,
+        info: update.meta.info
+      }))
     };
     this.write(STORAGE_KEY, JSON.stringify(stored));
   }

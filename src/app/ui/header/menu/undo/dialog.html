@@ -46,13 +46,21 @@
             class="entry"
             (click)="select(row)"
             (mouseleave)="cancelConfirm()"
-            [ngClass]="{ linked: !!row.link, confirm: isConfirm(row), disabled: disabled(row) }"
+            [ngClass]="{ linked: !!row.link, confirm: isConfirm(row), disabled: disabled(row), rejected: !!row.rejected }"
             [ghs-tooltip]="row.tooltip ? 'state.log.tooltip' : ''"
             [ghs-label-args]="[row.tooltip]"
             [ghs-label-args-replace]="false"
           >
             <span class="revision">{{ row.revision + 1 }}.</span>
-            @if (row.info.length > 0) {
+            @if (row.rejected) {
+              <img class="rejected-icon" src="./assets/images/warning.svg" />
+              <span
+                class="info"
+                [ghs-label]="row.rejected.key"
+                [ghs-label-args]="row.rejected.args"
+                [ghs-label-args-replace]="false"
+              ></span>
+            } @else if (row.info.length > 0) {
               <span
                 class="info"
                 [ghs-label]="'state.info.' + row.info[0]"

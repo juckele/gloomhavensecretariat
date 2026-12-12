@@ -1,4 +1,4 @@
-import { MAX_UNACKNOWLEDGED, SyncFields, SyncLocks, SyncState } from 'src/app/game/businesslogic/SyncState';
+import { MAX_UNACKNOWLEDGED, SyncFields, SyncLocks, SyncState, UpdateMeta } from 'src/app/game/businesslogic/SyncState';
 
 class MemoryStorage implements Storage {
   private items = new Map<string, string>();
@@ -28,8 +28,13 @@ class MemoryStorage implements Storage {
 const TARGET = 'ws://localhost:8080 code';
 
 // builds the message like the server sync does, the fields beside the type
-function update(state: SyncState, open: boolean = true): SyncFields | undefined {
-  const message = state.numberUpdate(open, (fields) => JSON.stringify({ type: 'game', ...fields }));
+function update(
+  state: SyncState,
+  open: boolean = true,
+  meta: UpdateMeta = { origin: 'player' },
+  payload: any = undefined
+): (SyncFields & { base?: any }) | undefined {
+  const message = state.numberUpdate(open, (fields) => JSON.stringify({ type: 'game', payload, ...fields }), 'game', meta);
   return message ? JSON.parse(message) : undefined;
 }
 
@@ -299,6 +304,82 @@ describe('SyncState', () => {
       }
       expect(state.unacknowledged.length).toBe(MAX_UNACKNOWLEDGED);
       expect(state.unacknowledged[0].seq).toBe(6);
+    });
+  });
+  describe('rejections', () => {
+    it('drops the rejected update and every update built on it, and never resends them', () => {
+      merging(state);
+      state.applied(5);
+      update(state, true, { origin: 'player', info: ['a'] });
+      update(state, true, { origin: 'automatic', info: ['b'] });
+      update(state, true, { origin: 'remote', info: ['c'] });
+      const dropped = state.reject(1);
+      expect(dropped.map((entry) => entry.seq)).toEqual([1, 2, 3]);
+      expect(dropped.map((entry) => entry.meta)).toEqual([
+        { origin: 'player', info: ['a'] },
+        { origin: 'automatic', info: ['b'] },
+        { origin: 'remote', info: ['c'] }
+      ]);
+      expect(state.unacknowledged).toEqual([]);
+      expect(storage.keys().filter((key) => key.startsWith('ghs-sync-update-'))).toEqual([]);
+      state.connected();
+      state.answered({ mur: 1, ack: 0 });
+      expect(state.resend()).toEqual([]);
+    });
+
+    it('keeps the updates before it and those not built on it', () => {
+      merging(state);
+      update(state);
+      update(state);
+      state.applied(9);
+      update(state);
+      expect(state.reject(2).map((entry) => entry.seq)).toEqual([2]);
+      expect(state.unacknowledged.map((entry) => entry.seq)).toEqual([1, 3]);
+    });
+
+    it('drops an update built on one dropped before, when a later rejection comes', () => {
+      merging(state);
+      update(state);
+      update(state);
+      expect(state.reject(1).map((entry) => entry.seq)).toEqual([1, 2]);
+      // made before the game state that follows the rejection arrived, so built on the dropped seq 2
+      expect(update(state)!.builtOn).toBe('seq 2');
+      // the server rejects seq 2 as built on the rejected seq 1
+      expect(state.reject(2).map((entry) => entry.seq)).toEqual([3]);
+      expect(state.reject(3)).toEqual([]);
+      expect(state.unacknowledged).toEqual([]);
+    });
+
+    it("drops nothing for an update it doesn't know", () => {
+      merging(state);
+      update(state);
+      expect(state.reject(7)).toEqual([]);
+      expect(state.reject(undefined)).toEqual([]);
+      expect(state.unacknowledged.map((entry) => entry.seq)).toEqual([1]);
+    });
+
+    it('builds on the game state that follows a rejection', () => {
+      merging(state);
+      update(state);
+      state.reject(1);
+      state.acknowledge(1);
+      state.applied(6);
+      expect(update(state)!.builtOn).toBe('rev 6');
+    });
+
+    it('keeps who made each update and its label across a reload', () => {
+      merging(state);
+      update(state, true, {
+        origin: 'automatic',
+        info: ['gameClock.automaticGameClockOut'],
+        entry: {},
+        checkpoint: { undos: [], redos: [] }
+      });
+      const reloaded = new SyncState(storage, null);
+      reloaded.use(TARGET);
+      expect(reloaded.reject(1)).toEqual([
+        { seq: 1, type: 'game', meta: { origin: 'automatic', info: ['gameClock.automaticGameClockOut'] } }
+      ]);
     });
   });
 });

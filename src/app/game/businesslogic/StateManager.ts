@@ -1,4 +1,5 @@
 import { gameManager, settingsManager, storageManager } from 'src/app/game/businesslogic/Managers';
+import { UpdateMeta } from 'src/app/game/businesslogic/SyncState';
 import { Character } from 'src/app/game/model/Character';
 import { sameIdentifier } from 'src/app/game/model/data/Identifier';
 import { Game, GameModel } from 'src/app/game/model/Game';
@@ -23,6 +24,10 @@ export class StateManager {
 
   lastAction: 'update' | 'undo' | 'redo' | 'automatic' = 'update';
   private undoRevert: { redos: GameModel[]; trimmed: GameModel[] } | undefined;
+  // the undo and redo stacks before the change being made, kept with its update in case the server rejects it
+  private checkpoint: { undos: GameModel[]; redos: GameModel[] } | undefined;
+  // the change being finished was made by `beforeAutomatic()`, not by the player
+  private automaticChange: boolean = false;
   updateBlocked: boolean = false;
   errorLog: any[] = [];
   backupError: number | undefined;
@@ -231,6 +236,8 @@ export class StateManager {
 
   before(...info: (string | number | boolean)[]) {
     window.document.body.classList.add('working');
+    // a change received from the server sends no update
+    this.checkpoint = info.length && ('' + info[0]).startsWith('serverSync') ? undefined : this.stacks();
     this.addToUndo((info && info.map((value) => '' + value)) || []);
     gameManager.randomManager.beginChange();
   }
@@ -241,6 +248,7 @@ export class StateManager {
    */
   beforeAutomatic(...info: (string | number | boolean)[]) {
     window.document.body.classList.add('working');
+    this.checkpoint = this.stacks();
     gameManager.historyManager.addLog(gameManager.historyManager.createLog('automatic', (info && info.map((value) => '' + value)) || []));
     gameManager.randomManager.beginChange();
   }
@@ -248,7 +256,14 @@ export class StateManager {
   /** finish an automatic change: persist and sync it, without changing the effective revision (undo/redo position) */
   async afterAutomatic(timeout: number = 1) {
     this.game.revisionOffset += 1;
-    const after = this.after(timeout);
+    // after() sends the update before its first await
+    this.automaticChange = true;
+    let after: Promise<void>;
+    try {
+      after = this.after(timeout);
+    } finally {
+      this.automaticChange = false;
+    }
     this.lastAction = 'automatic';
     await after;
   }
@@ -279,18 +294,31 @@ export class StateManager {
       ) {
         undoInfo = lastEntry.info;
       }
+      const automatic = this.automaticChange && !!lastEntry && lastEntry.type === 'automatic';
+      // who made the change and its label, for the notice and the log if the server rejects it
+      const meta: UpdateMeta = {
+        origin: this.automaticChange ? 'automatic' : gameManager.serverSyncManager.remoteCommand ? 'remote' : 'player',
+        info: undoInfo || (automatic ? lastEntry.info : undefined),
+        entry: undoInfo || automatic ? lastEntry : undefined,
+        checkpoint: this.checkpoint
+      };
 
       if (
-        gameManager.serverSyncManager.sendUpdate(type, {
-          payload: this.game.toModel(),
-          undoinfo: undoInfo,
-          revision: revision,
-          undolength: undolength
-        })
+        gameManager.serverSyncManager.sendUpdate(
+          type,
+          {
+            payload: this.game.toModel(),
+            undoinfo: undoInfo,
+            revision: revision,
+            undolength: undolength
+          },
+          meta
+        )
       ) {
         window.document.body.classList.add('server-sync');
       }
     }
+    this.checkpoint = undefined;
 
     if (
       autoBackup ||
@@ -386,6 +414,20 @@ export class StateManager {
     }
   }
 
+  // the undo and redo stacks as they are, the snapshots themselves are never changed
+  private stacks(): { undos: GameModel[]; redos: GameModel[] } {
+    return { undos: [...this.undos], redos: [...this.redos] };
+  }
+
+  /** the server rejected changes: back to the undo and redo stacks from before the first of them */
+  restoreStacks(checkpoint: { undos: GameModel[]; redos: GameModel[] }) {
+    this.undos = [...checkpoint.undos];
+    this.redos = [...checkpoint.redos];
+    this.undoRevert = undefined;
+    gameManager.historyManager.historyVersion++;
+    this.saveStorage();
+  }
+
   addToUndo(info: string[]) {
     this.undos.push(this.game.toModel());
     const maxUndos = storageManager.db ? settingsManager.settings.maxUndo : Math.min(settingsManager.settings.maxUndo, 50);
@@ -441,6 +483,7 @@ export class StateManager {
   fixedUndo(undolength: number, sync: boolean = true) {
     if (undolength > 0 && undolength <= this.undos.length && !this.missingEditions.length) {
       window.document.body.classList.add('working');
+      this.checkpoint = this.stacks();
       const entry = gameManager.historyManager.history().undo[this.undos.length - 1];
       gameManager.historyManager.addLog(
         gameManager.historyManager.createLog(
@@ -485,6 +528,7 @@ export class StateManager {
   fixedRedo(redolength: number, sync: boolean = true) {
     if (redolength > 0 && redolength <= this.redos.length && !this.missingEditions.length) {
       window.document.body.classList.add('working');
+      this.checkpoint = this.stacks();
       const entry = gameManager.historyManager.history().redo[redolength - 1];
       gameManager.historyManager.addLog(
         gameManager.historyManager.createLog(

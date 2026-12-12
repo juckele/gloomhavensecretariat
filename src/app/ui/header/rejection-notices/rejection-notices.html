@@ -1,0 +1,12 @@
+@if (notices().length) {
+  <div class="rejection-notices">
+    @for (notice of notices(); track notice.id) {
+      <div class="dialog rejection-notice" [attr.data-reason]="notice.reason" (click)="dismiss(notice)">
+        <div class="dialog-container">
+          <img class="ghs-svg" src="./assets/images/warning.svg" />
+          <span class="text" [ghs-label]="notice.key" [ghs-label-args]="notice.args" [ghs-label-args-replace]="false"></span>
+        </div>
+      </div>
+    }
+  </div>
+}

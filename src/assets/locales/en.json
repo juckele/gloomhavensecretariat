@@ -2686,6 +2686,49 @@
     "pingExternal": "external Server Ping: {0}s",
     "port": "Port",
     "reconnect": "Reconnect",
+    "rejected": {
+      "group": {
+        "deck": {
+          "ability": "{0}'s ability deck",
+          "allyAm": "the ally attack modifier deck",
+          "challenge": "the challenge deck",
+          "characterAm": "{0}'s attack modifier deck",
+          "loot": "the loot deck",
+          "monsterAm": "the monster attack modifier deck",
+          "townGuard": "the town guard deck"
+        },
+        "field": "{0}'s {1}",
+        "game": "the {0}",
+        "otherParty": "another campaign",
+        "party": "the party's {0}",
+        "scenario": "the scenario",
+        "turn": "the turn order",
+        "unknown": "the same thing"
+      },
+      "field": {
+        "absent": "absence",
+        "exhausted": "exhaustion",
+        "experience": "experience",
+        "gameClock": "game clock",
+        "health": "health",
+        "initiative": "initiative",
+        "level": "level",
+        "longRest": "long rest",
+        "loot": "loot",
+        "marker": "marker",
+        "maxHealth": "maximum health"
+      },
+      "many": "Your changes were rejected: {0}. {1}",
+      "notConfirmed": "Not confirmed: {0}. The connection was interrupted; check the board.",
+      "one": "Your change was rejected: {0}. {1}",
+      "reason": {
+        "collision": "Another player changed {0} at the same time.",
+        "permission": "This game code isn't allowed to make that change.",
+        "rejectedBase": "It was made on top of an earlier change that was rejected.",
+        "unknown": "Check the board.",
+        "unknownBase": "The server no longer had the game state it was made on; check the board."
+      }
+    },
     "settings": {
       "": "Synchronize Settings",
       "hint": "Synchronize besides the game also the settings for all clients using this option. Certainly, <b>not</b> all settings will be synced, like some options for visuals or the interface."
@@ -4576,6 +4619,7 @@
     },
     "missing": "Missing states: {0}",
     "redo": "Redo",
+    "rejected": "Not applied: {0}. {1}",
     "reset": "Reset",
     "undo": "Undo"
   },

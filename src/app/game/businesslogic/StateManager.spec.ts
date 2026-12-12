@@ -538,6 +538,77 @@ describe('StateManager', () => {
     });
   });
 
+  describe('who made an update', () => {
+    let sendUpdate: any;
+
+    beforeEach(() => {
+      sendUpdate = vi.spyOn(gameManager.serverSyncManager, 'sendUpdate').mockReturnValue(true);
+      vi.spyOn(gameManager.serverSyncManager, 'takesUpdate').mockReturnValue(true);
+    });
+
+    function meta(call: number = 0): any {
+      return sendUpdate.mock.calls[call][2];
+    }
+
+    it("names the player's change with its log entry and the stacks from before it", async () => {
+      stateManager.before('a');
+      await stateManager.after(0);
+      const undos = [...stateManager.undos];
+      stateManager.before('b');
+      await stateManager.after(0);
+      const entry = gameManager.historyManager.log[1];
+      expect(meta(1)).toMatchObject({ origin: 'player', info: ['b'], entry: entry });
+      expect(meta(1).checkpoint.undos).toEqual(undos);
+      expect(meta(1).checkpoint.redos).toEqual([]);
+    });
+
+    it('names an undo with the stacks from before it', async () => {
+      stateManager.before('a');
+      await stateManager.after(0);
+      const undos = [...stateManager.undos];
+      stateManager.undo();
+      expect(sendUpdate.mock.calls[1][0]).toBe('game-undo');
+      expect(meta(1)).toMatchObject({ origin: 'player', info: ['a'] });
+      expect(meta(1).checkpoint).toEqual({ undos: undos, redos: [] });
+    });
+
+    it('names an automatic change, with the info of its log entry', async () => {
+      stateManager.beforeAutomatic('gameClock.automaticGameClockOut');
+      await stateManager.afterAutomatic(0);
+      expect(meta()).toMatchObject({ origin: 'automatic', info: ['gameClock.automaticGameClockOut'] });
+      expect(meta().entry).toBe(gameManager.historyManager.log[0]);
+      // the next change is the player's again
+      stateManager.before('a');
+      await stateManager.after(0);
+      expect(meta(1).origin).toBe('player');
+    });
+
+    it('names a remote command', async () => {
+      gameManager.serverSyncManager.remoteCommand = true;
+      try {
+        stateManager.before('a');
+        await stateManager.after(0);
+      } finally {
+        gameManager.serverSyncManager.remoteCommand = false;
+      }
+      expect(meta().origin).toBe('remote');
+    });
+
+    it('restores the stacks of a rejected change', async () => {
+      stateManager.before('a');
+      await stateManager.after(0);
+      stateManager.before('b');
+      await stateManager.after(0);
+      const checkpoint = meta(1).checkpoint;
+      stateManager.before('c');
+      await stateManager.after(0);
+      stateManager.restoreStacks(checkpoint);
+      expect(stateManager.undos).toEqual(checkpoint.undos);
+      expect(stateManager.undos.length).toBe(1);
+      expect(stateManager.redos).toEqual([]);
+    });
+  });
+
   describe('after', () => {
     it('advances the game revision by revisionChange', async () => {
       gameManager.game.revision = 5;
