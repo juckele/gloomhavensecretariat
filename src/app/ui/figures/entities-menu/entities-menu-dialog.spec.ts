@@ -1,6 +1,6 @@
 import { Dialog, DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { TestBed } from '@angular/core/testing';
-import { gameManager, settingsManager } from 'src/app/game/businesslogic/Managers';
+import { gameManager, labelManager, settingsManager } from 'src/app/game/businesslogic/Managers';
 import { Character } from 'src/app/game/model/Character';
 import { Action, ActionType } from 'src/app/game/model/data/Action';
 import { CharacterData } from 'src/app/game/model/data/CharacterData';
@@ -13,6 +13,8 @@ import { Monster } from 'src/app/game/model/Monster';
 import { MonsterEntity } from 'src/app/game/model/MonsterEntity';
 import { Summon, SummonColor } from 'src/app/game/model/Summon';
 import { EntitiesMenuDialogComponent } from 'src/app/ui/figures/entities-menu/entities-menu-dialog';
+import { doing } from 'src/app/ui/figures/entities-menu/helpers/remote-changes';
+import en from 'src/assets/locales/en.json';
 
 // EntitiesMenuDialogComponent's constructor instantiates 12 helper classes and then calls update(),
 // which fans out to each helper's own update(). Every helper's update()/close() guards its body on
@@ -461,6 +463,150 @@ describe('EntitiesMenuDialogComponent', () => {
       fixture.destroy();
       arrives((model) => (model.monsters[0].entities[0].health = 7));
       expect(component.remoteChangeHelper.warnings()).toEqual([]);
+    });
+
+    describe('to an attack modifier deck the window holds bless, curse, empower or enfeeble for', () => {
+      let labels: any;
+      let settings: any;
+
+      beforeEach(() => {
+        labels = labelManager.label;
+        settings = JSON.parse(JSON.stringify(settingsManager.settings));
+        labelManager.label = Object.assign(JSON.parse(JSON.stringify(en)), { data: { character: { gh: { brute: 'Brute' } } } });
+      });
+
+      afterEach(() => {
+        labelManager.label = labels;
+        Object.assign(settingsManager.settings, settings);
+      });
+
+      function sentence(component: EntitiesMenuDialogComponent): string[] {
+        return component.remoteChangeHelper
+          .deckWarnings()
+          .map((warning) => labelManager.getLabel('entities.remoteChange.deck.' + warning.kind, [warning.deck, warning.doing], false));
+      }
+
+      function bruteWindow() {
+        const character = buildCharacter();
+        gameManager.game.figures = [character];
+        return { character, component: createComponent({ figure: character, entity: character }) };
+      }
+
+      it('warns when another player draws from the monster deck, and keeps the counts', () => {
+        settingsManager.settings.inputLockout = 1000;
+        const { component } = monsterWindow();
+        component.curse = 2;
+        component.bless = 1;
+        arrives((model) => (model.monsterAttackModifierDeck.current += 1));
+        expect(component.remoteChangeHelper.deckWarnings()).toEqual([
+          {
+            id: 'deck:monster-am',
+            kind: 'draw',
+            deck: 'the monster attack modifier deck',
+            doing: 'adding a bless and 2 curses',
+            change: '[1,2,0,0]'
+          }
+        ]);
+        expect(sentence(component)).toEqual([
+          'Another player drew from the monster attack modifier deck while you were adding a bless and 2 curses.'
+        ]);
+        expect(component.curse).toBe(2);
+        expect(component.bless).toBe(1);
+        expect(component.deckLocked()).toBe(true);
+      });
+
+      it("warns that another player changed a character's deck when they shuffle it", () => {
+        const { component } = bruteWindow();
+        component.curse = 1;
+        arrives((model) => model.characters[0].attackModifierDeck.cards.reverse());
+        expect(component.remoteChangeHelper.deckWarnings().map((warning) => warning.kind)).toEqual(['change']);
+        expect(sentence(component)).toEqual(["Another player changed Brute's attack modifier deck while you were adding a curse."]);
+      });
+
+      it("warns that another player changed a character's deck when they add a bless to it", () => {
+        const { component } = bruteWindow();
+        component.bless = -1;
+        arrives((model) => model.characters[0].attackModifierDeck.cards.push('bless'));
+        expect(component.remoteChangeHelper.deckWarnings().map((warning) => warning.kind)).toEqual(['change']);
+        expect(sentence(component)).toEqual(["Another player changed Brute's attack modifier deck while you were removing a bless."]);
+      });
+
+      it('warns for a draw from a character deck, which stays a draw after a later change', () => {
+        const { component } = bruteWindow();
+        component.empower = 1;
+        arrives((model) => (model.characters[0].attackModifierDeck.current = 1));
+        arrives((model) => model.characters[0].attackModifierDeck.cards.push('bless'));
+        expect(sentence(component)).toEqual(["Another player drew from Brute's attack modifier deck while you were adding an empower."]);
+      });
+
+      it('does not warn without unsaved counts', () => {
+        settingsManager.settings.inputLockout = 1000;
+        const { component } = monsterWindow();
+        arrives((model) => (model.monsterAttackModifierDeck.current += 1));
+        expect(component.remoteChangeHelper.deckWarnings()).toEqual([]);
+        expect(component.deckLocked()).toBe(true);
+      });
+
+      it('does not warn for a change to a different deck', () => {
+        const { component } = monsterWindow();
+        component.curse = 1;
+        arrives((model) => {
+          model.allyAttackModifierDeck.current += 1;
+          model.lootDeck.current += 1;
+          model.monsters[0].entities[0].health = 3;
+        });
+        expect(component.remoteChangeHelper.deckWarnings()).toEqual([]);
+      });
+
+      it('warns for the ally deck when the monster draws from it', () => {
+        settingsManager.settings.allyAttackModifierDeck = true;
+        settingsManager.settings.alwaysAllyAttackModifierDeck = true;
+        const { monster, component } = monsterWindow();
+        monster.isAlly = true;
+        component.bless = 1;
+        arrives((model) => (model.monsterAttackModifierDeck.current += 1));
+        expect(component.remoteChangeHelper.deckWarnings()).toEqual([]);
+        arrives((model) => (model.allyAttackModifierDeck.current += 1));
+        expect(sentence(component)).toEqual(['Another player drew from the ally attack modifier deck while you were adding a bless.']);
+      });
+
+      it('counts the cards for every standee the window applies them to', () => {
+        const { monster, entity } = buildMonster();
+        const second = new MonsterEntity(2, MonsterType.normal, monster);
+        monster.entities.push(second);
+        gameManager.game.figures = [monster];
+        const component = createComponent({ figure: monster });
+        component.entities = [entity, second];
+        component.curse = 1;
+        component.remoteChangeHelper.remoteChange(['deck:monster-am']);
+        expect(sentence(component)).toEqual(['Another player changed the monster attack modifier deck while you were adding 2 curses.']);
+      });
+
+      it('drops the warning when any count changes, not when the deck changes again', () => {
+        const { component } = monsterWindow();
+        component.curse = 1;
+        arrives((model) => (model.monsterAttackModifierDeck.current += 1));
+        component.ngDoCheck();
+        arrives((model) => (model.monsterAttackModifierDeck.current += 1));
+        component.ngDoCheck();
+        expect(component.remoteChangeHelper.deckWarnings().length).toBe(1);
+        component.enfeeble = -1;
+        component.ngDoCheck();
+        expect(component.remoteChangeHelper.deckWarnings()).toEqual([]);
+        component.enfeeble = 0;
+        component.ngDoCheck();
+        expect(component.remoteChangeHelper.deckWarnings(), 'not back when the count returns').toEqual([]);
+        expect(component.curse).toBe(1);
+      });
+
+      it('names each kind of card, plural, joined, adding and removing', () => {
+        expect(doing([1, 0, 0, 0])).toBe('adding a bless');
+        expect(doing([0, 3, 0, 0])).toBe('adding 3 curses');
+        expect(doing([1, 2, 0, 0])).toBe('adding a bless and 2 curses');
+        expect(doing([1, 1, 1, 1])).toBe('adding a bless, a curse, an empower and an enfeeble');
+        expect(doing([0, 0, -2, -1])).toBe('removing 2 empowers and an enfeeble');
+        expect(doing([2, -1, 0, 1])).toBe('adding 2 blesses and an enfeeble and removing a curse');
+      });
     });
   });
 

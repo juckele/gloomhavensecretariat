@@ -919,6 +919,18 @@
             </span>
           }
 
+          <!-- another player changed an attack modifier deck this window holds bless, curse, empower or enfeeble for -->
+          @for (warning of remoteChangeHelper.deckWarnings(); track warning.id) {
+            <span class="remote-change remote-change-deck">
+              <img class="ghs-svg" src="./assets/images/warning.svg" />
+              <span
+                [ghs-label]="'entities.remoteChange.deck.' + warning.kind"
+                [ghs-label-args]="[warning.deck, warning.doing]"
+                [ghs-label-args-replace]="false"
+              ></span>
+            </span>
+          }
+
           <!-- OBJECTIVE ENTITY ID -->
           @if (!!entity && gameManager.isObjectiveEntity(entity)) {
             <span class="item">

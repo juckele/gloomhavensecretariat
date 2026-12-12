@@ -276,7 +276,9 @@ export class EntitiesMenuDialogComponent implements DoCheck {
       this.update();
     }
 
-    const stopRemoteChanges = gameManager.lockoutManager.onRemoteChange((keys) => this.remoteChangeHelper.remoteChange(keys));
+    const stopRemoteChanges = gameManager.lockoutManager.onRemoteChange((keys, before, after) =>
+      this.remoteChangeHelper.remoteChange(keys, before, after)
+    );
     inject(DestroyRef).onDestroy(stopRemoteChanges);
 
     this.dialogRef.closed.subscribe({

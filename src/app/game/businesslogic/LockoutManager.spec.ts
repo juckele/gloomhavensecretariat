@@ -1,4 +1,10 @@
-import { lockoutKeys, UNDO_LOCKOUT } from 'src/app/game/businesslogic/LockoutManager';
+import {
+  ALLY_AM_DECK_LOCKOUT,
+  attackModifierDeckModel,
+  lockoutKeys,
+  MONSTER_AM_DECK_LOCKOUT,
+  UNDO_LOCKOUT
+} from 'src/app/game/businesslogic/LockoutManager';
 import { gameManager, settingsManager, storageManager } from 'src/app/game/businesslogic/Managers';
 import { ElementState } from 'src/app/game/model/data/Element';
 import { Game, GameModel } from 'src/app/game/model/Game';
@@ -114,6 +120,17 @@ describe('lockoutKeys', () => {
   });
 });
 
+describe('attackModifierDeckModel', () => {
+  it('finds the deck a lockout key names in a game model', () => {
+    const game = model();
+    expect(attackModifierDeckModel(game, 'deck:gh-brute-am')).toBe(game.characters[0].attackModifierDeck);
+    expect(attackModifierDeckModel(game, MONSTER_AM_DECK_LOCKOUT)).toBe(game.monsterAttackModifierDeck);
+    expect(attackModifierDeckModel(game, ALLY_AM_DECK_LOCKOUT)).toBe(game.allyAttackModifierDeck);
+    expect(attackModifierDeckModel(game, 'deck:gh-spellweaver-am')).toBeUndefined();
+    expect(attackModifierDeckModel(game, 'deck:loot')).toBeUndefined();
+  });
+});
+
 describe('LockoutManager', () => {
   const lockoutManager = gameManager.lockoutManager;
 
@@ -170,6 +187,18 @@ describe('LockoutManager', () => {
     stop();
     lockoutManager.lockChanges(before, after);
     expect(heard).toEqual([{ keys: ['undo', 'value:gh-brute/health'], locked: true }]);
+  });
+
+  it('tells listeners the game before and after the change', () => {
+    settingsManager.settings.inputLockout = 0;
+    const before = model();
+    const after = JSON.parse(JSON.stringify(before));
+    after.characters[0].attackModifierDeck.current = 0;
+    const heard: any[][] = [];
+    const stop = lockoutManager.onRemoteChange((keys, a, b) => heard.push([a, b]));
+    lockoutManager.lockChanges(before, after);
+    stop();
+    expect(heard).toEqual([[before, after]]);
   });
 
   it('tells listeners about a change when the period is 0, and locks nothing', () => {

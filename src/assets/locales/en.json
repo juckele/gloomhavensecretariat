@@ -678,6 +678,26 @@
     },
     "remoteChange": {
       "": "Another player changed {0}'s {1} while you were editing it.",
+      "deck": {
+        "draw": "Another player drew from {0} while you were {1}.",
+        "change": "Another player changed {0} while you were {1}.",
+        "name": {
+          "character": "{0}'s attack modifier deck",
+          "monster": "the monster attack modifier deck",
+          "ally": "the ally attack modifier deck"
+        },
+        "adding": "adding {0}",
+        "removing": "removing {0}",
+        "addingAndRemoving": "adding {0} and removing {1}",
+        "bless": "a bless",
+        "blesses": "{0} blesses",
+        "curse": "a curse",
+        "curses": "{0} curses",
+        "empower": "an empower",
+        "empowers": "{0} empowers",
+        "enfeeble": "an enfeeble",
+        "enfeebles": "{0} enfeebles"
+      },
       "field": {
         "experience": "experience",
         "health": "health",

@@ -1,7 +1,7 @@
 import { signal } from '@angular/core';
 import { settingsManager } from 'src/app/game/businesslogic/Managers';
 import { Character } from 'src/app/game/model/Character';
-import { AttackModifierDeck } from 'src/app/game/model/data/AttackModifier';
+import { AttackModifierDeck, GameAttackModifierDeckModel } from 'src/app/game/model/data/AttackModifier';
 import { ChallengeDeck } from 'src/app/game/model/data/Challenges';
 import { LootDeck } from 'src/app/game/model/data/Loot';
 import { Entity } from 'src/app/game/model/Entity';
@@ -163,6 +163,20 @@ export function lockoutKeys(before: GameModel, after: GameModel): string[] {
   return [...keys];
 }
 
+/** the attack modifier deck a lockout key names in a game model: `deck:monster-am`, `deck:ally-am` or `deck:<character>-am` */
+export function attackModifierDeckModel(model: GameModel, key: string): GameAttackModifierDeckModel | undefined {
+  if (key === MONSTER_AM_DECK_LOCKOUT) {
+    return model.monsterAttackModifierDeck;
+  } else if (key === ALLY_AM_DECK_LOCKOUT) {
+    return model.allyAttackModifierDeck;
+  }
+  const character = (model.characters || []).find((character) => 'deck:' + figureLockoutId(character) + '-am' === key);
+  return character && character.attackModifierDeck;
+}
+
+/** told the lockout keys of another player's change and the game before and after it was applied */
+export type RemoteChangeListener = (keys: string[], before: GameModel, after: GameModel) => void;
+
 function withoutBookkeeping(model: GameModel): Partial<GameModel> {
   const copy: any = Object.assign({}, model);
   BOOKKEEPING.forEach((field) => delete copy[field]);
@@ -178,7 +192,7 @@ export class LockoutManager {
   game: Game;
   private until: Map<string, number> = new Map();
   private timeout: any;
-  private listeners: Set<(keys: string[]) => void> = new Set();
+  private listeners: Set<RemoteChangeListener> = new Set();
 
   /** bumped when a lockout starts or ends, so a template that asks `locked()` renders again */
   readonly changed = signal(0);
@@ -197,14 +211,14 @@ export class LockoutManager {
     if (lock) {
       this.lock(keys);
     }
-    this.listeners.forEach((listener) => listener(keys));
+    this.listeners.forEach((listener) => listener(keys, before, after));
   }
 
   /**
    * Calls `listener` with the lockout keys of every change another player makes, after they're locked, whether or not
-   * lockouts are turned on. Returns the function that stops it.
+   * lockouts are turned on, and with the game before and after the change. Returns the function that stops it.
    */
-  onRemoteChange(listener: (keys: string[]) => void): () => void {
+  onRemoteChange(listener: RemoteChangeListener): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
