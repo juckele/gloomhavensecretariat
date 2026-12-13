@@ -3251,7 +3251,7 @@
     },
     "inputLockout": {
       "": "Lockout after another player's change (ms)",
-      "hint": "Buttons for what another player just changed stay disabled this long, so a tap meant for the old value doesn't change the new one. 0 turns this off."
+      "hint": "How long to disable buttons for after the underlying data changes. A value of 0 disables this feature."
     },
     "interactiveAbilities": {
       "": "Interactive Abilities",
