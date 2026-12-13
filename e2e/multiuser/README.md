@@ -7,6 +7,8 @@ the same way on every run. Players change the game through the UI (character dia
 
 - `sync.spec.ts`: current clients on the current server
 - `compat.spec.ts`: the released client with a current client on the current server, current clients on the released server
+- `lockout.spec.ts`: the input lockout after another player's change (the harness turns it off for the other tests, which act
+  right after other players' changes)
 
 Based on the multi-user test harness by John Uckele (juckele/gloomhavensecretariat, branch `multiuser-sync-tests`).
 

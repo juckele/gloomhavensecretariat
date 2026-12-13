@@ -129,6 +129,8 @@ export class Client {
         }
       };
       w.settingsManager.settings.animations = false;
+      // the tests act right after other players' changes, lockout.spec.ts turns the input lockout on
+      w.settingsManager.settings.inputLockout = 0;
     });
 
     const connected = new Promise<void>((resolve) => client.games.push(resolve));
@@ -159,6 +161,15 @@ export class Client {
     await this.page.evaluate(() => (window as any).gameManager.serverSyncManager.connect());
     await connected;
     await this.processed();
+  }
+
+  // how long the controls for another player's change stay locked, in ms (0: off)
+  async setLockout(ms: number) {
+    await this.page.evaluate((ms) => {
+      const w = window as any;
+      w.settingsManager.settings.inputLockout = ms;
+      w.settingsManager.storeSettings();
+    }, ms);
   }
 
   holdOutgoing() {
